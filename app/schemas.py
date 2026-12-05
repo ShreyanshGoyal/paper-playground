@@ -128,6 +128,7 @@ class SpecResponse(BaseModel):
 class CodeRequest(BaseModel):
     spec: PaperSpec
     paper_key: Optional[str] = None
+    spec_sig: str = ""
     bypass_cache: bool = False
     force: bool = False
 
@@ -159,6 +160,8 @@ class RepairRequest(BaseModel):
     failures: List[Dict[str, Any]]
     round: int = 1
     paper_key: str = ""
+    spec_sig: str = ""
+    code_sig: str = ""
 
 
 class RawRepairOutput(BaseModel):

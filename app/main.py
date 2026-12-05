@@ -56,6 +56,7 @@ FIXTURES_DIR = BASE_DIR / "tests" / "fixtures"
 
 SPEC_COOLDOWN_SECONDS = 60.0
 IP_HOURLY_LIMIT = 6
+IP_HOURLY_RAW_CALL_LIMIT = 24
 run_cache = RunCache(DEV_CACHE_DIR / "runs")
 
 DEMO_CACHE_ALIASES = {
@@ -77,7 +78,8 @@ DEMO_CACHE_ALIASES = {
 SPEC_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 CODE_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 LAST_SPEC_CALL_TS: dict[str, float] = {}
-IP_FRESH_RUN_TS: dict[str, list[float]] = {}
+IP_FRESH_RUN_TS: dict[str, list[tuple[float, str]]] = {}
+_LOGGED_XFF_ONCE = False
 
 app = FastAPI(title="Paper-to-Playground", version="0.4.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -154,12 +156,21 @@ def _daily_spend_cap() -> float:
         return 8.0
 
 
+def _maybe_log_xff(request: Request) -> None:
+    global _LOGGED_XFF_ONCE
+    xff = request.headers.get("x-forwarded-for")
+    if xff and not _LOGGED_XFF_ONCE:
+        _LOGGED_XFF_ONCE = True
+        logger.info("Observed raw X-Forwarded-For header: %r", xff)
+
+
 def _client_ip(request: Request) -> str:
+    _maybe_log_xff(request)
     xff = request.headers.get("x-forwarded-for", "")
     if xff:
-        first = xff.split(",")[0].strip()
-        if first:
-            return first
+        parts = [p.strip() for p in xff.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
     return request.client.host if request.client else "unknown"
 
 
@@ -175,17 +186,22 @@ def _enforce_spend_cap_sync() -> None:
         )
 
 
-def _enforce_ip_hourly_limit(request: Request) -> None:
+def _enforce_ip_hourly_limit(request: Request, paper_key: str = "") -> None:
     ip = _client_ip(request)
     now = time.monotonic()
-    recent = [ts for ts in IP_FRESH_RUN_TS.get(ip, []) if (now - ts) < 3600.0]
-    if len(recent) >= IP_HOURLY_LIMIT:
+    recent = [(ts, pk) for (ts, pk) in IP_FRESH_RUN_TS.get(ip, []) if (now - ts) < 3600.0]
+    distinct_keys = {pk for (_ts, pk) in recent if pk}
+    unkeyed_count = sum(1 for (_ts, pk) in recent if not pk)
+    effective_runs = len(distinct_keys) + unkeyed_count
+    is_new_run = not paper_key or paper_key not in distinct_keys
+
+    if (is_new_run and effective_runs >= IP_HOURLY_LIMIT) or len(recent) >= IP_HOURLY_RAW_CALL_LIMIT:
         IP_FRESH_RUN_TS[ip] = recent
         raise HTTPException(
             status_code=429,
             detail="Hourly limit reached (6 fresh runs/hour per IP). Try a cached example paper.",
         )
-    recent.append(now)
+    recent.append((now, paper_key))
     IP_FRESH_RUN_TS[ip] = recent
 
 
@@ -274,8 +290,9 @@ async def index() -> FileResponse:
 
 
 @app.get("/health")
-async def health() -> dict[str, Any]:
+async def health(request: Request) -> dict[str, Any]:
     """Health check and runtime configuration summary."""
+    _maybe_log_xff(request)
     daily_spend = await run_in_threadpool(run_cache.get_daily_spend)
     return {
         "status": "ok",
@@ -442,7 +459,7 @@ async def create_spec(request: Request) -> SpecResponse:
 
     # Enforce global spend cap + per-IP hourly limit before fresh PDF/Gemini work
     await run_in_threadpool(_enforce_spend_cap_sync)
-    _enforce_ip_hourly_limit(request)
+    _enforce_ip_hourly_limit(request, paper_key)
 
     if pdf_bytes is None:
         try:
@@ -521,6 +538,9 @@ async def create_spec(request: Request) -> SpecResponse:
 @app.post("/api/code", response_model=CodeResponse)
 async def create_code(req: CodeRequest, request: Request) -> CodeResponse:
     """Generate self-contained Canvas 2D simulation code from a PaperSpec."""
+    if not req.paper_key or not req.spec_sig or not hmac.compare_digest(req.spec_sig, sign_spec(req.paper_key, req.spec)):
+        raise HTTPException(status_code=403, detail="Invalid or missing spec_sig.")
+
     if req.spec.gate and req.spec.gate.simulatable is False:
         raise HTTPException(
             status_code=400,
@@ -528,8 +548,7 @@ async def create_code(req: CodeRequest, request: Request) -> CodeResponse:
         )
 
     force = _truthy(request.query_params.get("force")) or req.force
-    spec_digest = hashlib.sha256(req.spec.model_dump_json().encode("utf-8")).hexdigest()[:16]
-    key_id = req.paper_key or spec_digest
+    key_id = req.paper_key
     active_model = os.getenv("MODEL_CODE", MODEL_CODE)
     cache_key = (key_id, active_model)
     dev_path = _dev_cache_path("code", key_id, active_model)
@@ -565,6 +584,7 @@ async def create_code(req: CodeRequest, request: Request) -> CodeResponse:
             )
 
     await run_in_threadpool(_enforce_spend_cap_sync)
+    _enforce_ip_hourly_limit(request, key_id)
     logger.info("Generating simulation code for %r (key=%s, model=%s)", req.spec.title, key_id, active_model)
     try:
         code, meta = await run_in_threadpool(generate_sim_code, req.spec)
@@ -610,8 +630,13 @@ async def create_code(req: CodeRequest, request: Request) -> CodeResponse:
 
 
 @app.post("/api/repair", response_model=RepairResponse)
-async def repair_code(req: RepairRequest) -> RepairResponse:
+async def repair_code(req: RepairRequest, request: Request) -> RepairResponse:
     """Repair simulation JS based on runtime errors, budget issues, or failing claims (max 2 rounds)."""
+    if not req.paper_key or not req.spec_sig or not hmac.compare_digest(req.spec_sig, sign_spec(req.paper_key, req.spec)):
+        raise HTTPException(status_code=403, detail="Invalid or missing spec_sig.")
+    if not req.code_sig or not hmac.compare_digest(req.code_sig, sign_code(req.paper_key, req.code)):
+        raise HTTPException(status_code=403, detail="Invalid or missing code_sig.")
+
     if req.round < 1 or req.round > 2:
         raise HTTPException(
             status_code=400,
@@ -621,6 +646,7 @@ async def repair_code(req: RepairRequest) -> RepairResponse:
         raise HTTPException(status_code=400, detail="Provide at least one failure to repair.")
 
     await run_in_threadpool(_enforce_spend_cap_sync)
+    _enforce_ip_hourly_limit(request, req.paper_key)
     logger.info("Repairing simulation for %r (round %d/2, %d failure(s))", req.spec.title, req.round, len(req.failures))
     try:
         repaired_code, fix_summary, meta = await run_in_threadpool(
@@ -671,6 +697,30 @@ async def save_completed_run(req: SaveRunRequest) -> dict[str, Any]:
             raise HTTPException(status_code=403, detail="Invalid code_sig.")
 
     active_model = os.getenv("MODEL_SPEC", MODEL_SPEC)
+    new_passed = sum(1 for v in req.verification if isinstance(v, dict) and v.get("passed"))
+    existing = await run_in_threadpool(run_cache.get_run, req.paper_key, active_model, PROMPT_VERSION)
+    if existing is not None:
+        old_passed = sum(
+            1 for v in existing.get("verification", []) if isinstance(v, dict) and v.get("passed")
+        )
+        if new_passed < old_passed:
+            logger.info(
+                "Skipping cache overwrite for %s: new passed=%d < existing passed=%d",
+                req.paper_key,
+                new_passed,
+                old_passed,
+            )
+            return {
+                "ok": True,
+                "overwritten": False,
+                "kept_existing": True,
+                "existing_passed": old_passed,
+                "new_passed": new_passed,
+                "backend": run_cache.backend_name(),
+                "total_cost_usd": float(existing.get("total_cost_usd", 0.0)),
+                "saved_at": existing.get("saved_at", ""),
+            }
+
     verified_cost = _recompute_signed_cost(req.paper_key, req.trace)
     saved_at = datetime.now(timezone.utc).isoformat()
     payload = SavedRunPayload(
@@ -698,6 +748,7 @@ async def save_completed_run(req: SaveRunRequest) -> dict[str, Any]:
 
     return {
         "ok": True,
+        "overwritten": True,
         "key": key,
         "backend": run_cache.backend_name(),
         "total_cost_usd": verified_cost,

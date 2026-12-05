@@ -545,14 +545,17 @@
   async function runVerificationAndRepairLoop(spec, initialCode) {
     const pipe = window.PipelineDiagram;
     let currentCode = initialCode;
+    let currentCodeSig = state.codeSig || "";
     let round = 0;
     let repairCostTotal = 0;
+    let best = null;
     const signedRepairTraces = [];
     state.repairLog = [];
     renderRepairLog([]);
 
     while (true) {
       state.code = currentCode;
+      state.codeSig = currentCodeSig;
       if (round > 0) {
         applyParamsToUI(getSpecDefaults(spec));
       }
@@ -588,6 +591,20 @@
         }
       }
 
+      const roundScore = loadRes.ok ? (verifySummary ? verifySummary.passedCount : 0) : -1;
+      if (!best || roundScore > best.score) {
+        best = {
+          score: roundScore,
+          okLoad: loadRes.ok,
+          code: currentCode,
+          codeSig: currentCodeSig,
+          budget: state.lastBudget,
+          verifySummary,
+          verification: (state.verification || []).slice(),
+          round,
+        };
+      }
+
       if (!failures.length) {
         // Everything passed!
         const noClaims = Boolean(verifySummary && (verifySummary.noClaims || verifySummary.total === 0));
@@ -619,16 +636,45 @@
       }
 
       if (round >= 2) {
-        // Hard cap: max 2 repair rounds — show honestly as failed
+        // Hard cap: max 2 repair rounds — keep the highest-scoring round (earliest on ties)
+        let finalLoadOk = loadRes.ok;
+        if (best && best.code !== currentCode && best.okLoad) {
+          currentCode = best.code;
+          currentCodeSig = best.codeSig;
+          state.code = best.code;
+          state.codeSig = best.codeSig;
+          applyParamsToUI(getSpecDefaults(spec));
+          const restoredLoad = await loadIntoSandbox(best.code, spec, false);
+          finalLoadOk = restoredLoad.ok;
+          verifySummary = best.verifySummary;
+          state.verification = best.verification;
+          state.lastBudget = best.budget || restoredLoad.budget || null;
+          renderClaims(spec.claims || [], state.verification);
+          const totBest = verifySummary ? verifySummary.total : (spec.claims || []).length;
+          pipe.setNode("verify", {
+            state: "failed",
+            caption: `kept best round ${best.round} (${best.score}/${totBest} pass)`,
+            output: state.verification,
+          });
+          state.repairLog.push({
+            round,
+            resolved: false,
+            title: `Selected best round (${best.round})`,
+            meta: `${best.score}/${totBest} pass`,
+            detail: `Retained round ${best.round} simulation instead of round ${round} regression.`,
+          });
+          renderRepairLog(state.repairLog);
+        }
+
         const passCnt = verifySummary ? verifySummary.passedCount : 0;
         const totCnt = verifySummary ? verifySummary.total : (spec.claims || []).length;
         pipe.setNode("ready", {
           state: "failed",
           caption: `${passCnt}/${totCnt} pass (2/2 repairs)`,
-          input: { rounds: round },
+          input: { rounds: round, best_round: best ? best.round : round },
           output: { status: "partial_or_failed", failures },
         });
-        if (loadRes.ok) {
+        if (finalLoadOk) {
           window.SandboxHost.play();
           setPlayingUI(true);
         }
@@ -658,6 +704,8 @@
           failures,
           round,
           paper_key: state.paperKey || "",
+          spec_sig: state.specSig || "",
+          code_sig: currentCodeSig || "",
         }),
       });
       const repPayload = await repResp.json().catch(() => ({}));
@@ -672,7 +720,8 @@
       }
 
       currentCode = repPayload.code;
-      state.codeSig = repPayload.code_sig;
+      currentCodeSig = repPayload.code_sig;
+      state.codeSig = currentCodeSig;
       const repTrace = repPayload.trace || {
         stage: "repair",
         model: repPayload.model,
@@ -1026,7 +1075,12 @@
       const codeResp = await fetch(codeUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spec, paper_key: specPayload.paper_key, force }),
+        body: JSON.stringify({
+          spec,
+          paper_key: specPayload.paper_key,
+          spec_sig: state.specSig || "",
+          force,
+        }),
       });
       const codePayload = await codeResp.json().catch(() => ({}));
 

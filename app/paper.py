@@ -11,24 +11,24 @@ import httpx
 MAX_PDF_BYTES = 35 * 1024 * 1024  # 35 MB safety cap for inline base64 Interactions API
 
 _ARXIV_PATTERNS = [
-    re.compile(r"arxiv\.org/(?:abs|pdf|html)/([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?)", re.IGNORECASE),
-    re.compile(r"arxiv\.org/(?:abs|pdf|html)/([a-z\-]+(?:\.[A-Z]{2})?/[0-9]{7}(?:v[0-9]+)?)", re.IGNORECASE),
-    re.compile(r"^(?:arxiv:)?([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?)$", re.IGNORECASE),
-    re.compile(r"^(?:arxiv:)?([a-z\-]+(?:\.[A-Z]{2})?/[0-9]{7}(?:v[0-9]+)?)$", re.IGNORECASE),
+    re.compile(r"arxiv\.org/(?:abs|pdf|html)/([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?", re.IGNORECASE),
+    re.compile(r"arxiv\.org/(?:abs|pdf|html)/([a-z\-]+(?:\.[A-Z]{2})?/[0-9]{7})(?:v[0-9]+)?", re.IGNORECASE),
+    re.compile(r"^(?:arxiv:)?([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?$", re.IGNORECASE),
+    re.compile(r"^(?:arxiv:)?([a-z\-]+(?:\.[A-Z]{2})?/[0-9]{7})(?:v[0-9]+)?$", re.IGNORECASE),
 ]
 
 
 def extract_arxiv_id(raw: str) -> Optional[str]:
-    """Extract a normalized arXiv identifier (e.g. '1412.6980') from a URL or ID string."""
-    text = raw.strip()
+    """Extract a normalized versionless arXiv identifier (e.g. '1706.03762') from a URL or ID string."""
+    text = re.split(r"[?#]", raw.strip(), maxsplit=1)[0].rstrip("/")
     if not text:
         return None
-    if text.lower().endswith(".pdf") and "arxiv.org/pdf/" in text.lower():
+    if text.lower().endswith(".pdf"):
         text = text[:-4]
     for pattern in _ARXIV_PATTERNS:
         match = pattern.search(text)
         if match:
-            return match.group(1)
+            return re.sub(r"v[0-9]+$", "", match.group(1), flags=re.IGNORECASE)
     return None
 
 
