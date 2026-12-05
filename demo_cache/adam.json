@@ -1,0 +1,938 @@
+{
+  "paper_key": "arxiv-1412.6980",
+  "arxiv_url": "https://arxiv.org/abs/1412.6980",
+  "model": "gemini-4-neon",
+  "prompt_version": "v1",
+  "spec": {
+    "title": "Adam: A Method for Stochastic Optimization",
+    "one_line_mechanism": "Adam computes individual adaptive parameter steps from bias-corrected exponential moving averages of the first and second raw gradient moments, simplified here from high-dimensional deep neural networks to a 2D anisotropic noisy quadratic loss surface.",
+    "gate": {
+      "simulatable": true,
+      "toy_plan": "2D anisotropic noisy quadratic Adam optimization",
+      "reason": "Adam's core mechanism\u2014exponentially decaying first and second moment estimates, initialization bias correction, adaptive diagonal preconditioning, and automatic step annealing\u2014depends only on elementwise first-order gradient updates and is faithfully captured on a 2D anisotropic stochastic objective within a few scalars of state.",
+      "closest_toy_mechanism": "2D anisotropic quadratic objective with additive Gaussian gradient noise optimized via Adam's exact Algorithm 1 moment and bias-correction updates."
+    },
+    "state_variables": [
+      {
+        "name": "theta",
+        "meaning": "2D parameter vector (theta_x, theta_y) being minimized on the anisotropic objective surface."
+      },
+      {
+        "name": "m",
+        "meaning": "Biased first moment vector (exponential moving average of stochastic gradients)."
+      },
+      {
+        "name": "v",
+        "meaning": "Biased second raw moment vector (exponential moving average of elementwise squared gradients)."
+      },
+      {
+        "name": "t",
+        "meaning": "Discrete iteration counter used for initialization bias-correction terms (1 - beta1^t) and (1 - beta2^t)."
+      },
+      {
+        "name": "cumulative_regret",
+        "meaning": "Running sum of suboptimality gaps f(theta_k) - f(theta*) across steps k = 1..t for online regret tracking."
+      }
+    ],
+    "parameters": [
+      {
+        "name": "alpha",
+        "symbol": "alpha",
+        "default": 0.1,
+        "min": 0.005,
+        "max": 1.0,
+        "step": 0.005,
+        "meaning": "Stepsize hyperparameter that approximately upper-bounds the effective parameter update magnitude per step.",
+        "paper_ref": "p.2, Alg.1"
+      },
+      {
+        "name": "beta1",
+        "symbol": "beta_1",
+        "default": 0.9,
+        "min": 0.0,
+        "max": 0.99,
+        "step": 0.01,
+        "meaning": "Exponential decay rate for the first moment (mean gradient) estimate.",
+        "paper_ref": "p.2, Alg.1"
+      },
+      {
+        "name": "beta2",
+        "symbol": "beta_2",
+        "default": 0.999,
+        "min": 0.5,
+        "max": 0.9999,
+        "step": 0.0001,
+        "meaning": "Exponential decay rate for the second raw moment (uncentered variance) estimate.",
+        "paper_ref": "p.2, Alg.1"
+      },
+      {
+        "name": "anisotropy",
+        "symbol": "c_y",
+        "default": 20.0,
+        "min": 1.0,
+        "max": 100.0,
+        "step": 1.0,
+        "meaning": "Curvature scaling factor along theta_y relative to theta_x in f(theta) = 0.5 * (theta_x^2 + anisotropy * theta_y^2), testing Adam's invariance to diagonal gradient rescaling.",
+        "paper_ref": "p.3, \u00a72.1"
+      },
+      {
+        "name": "noise_std",
+        "symbol": "sigma",
+        "default": 0.1,
+        "min": 0.0,
+        "max": 2.0,
+        "step": 0.05,
+        "meaning": "Standard deviation of additive zero-mean Gaussian noise simulating stochastic objective gradients.",
+        "paper_ref": "p.2, \u00a72"
+      },
+      {
+        "name": "bias_correction",
+        "symbol": "bc",
+        "default": 1.0,
+        "min": 0.0,
+        "max": 1.0,
+        "step": 1.0,
+        "meaning": "Binary toggle (1 = enabled, 0 = disabled) controlling division by (1 - beta1^t) and (1 - beta2^t) to counteract zero-initialization bias.",
+        "paper_ref": "p.3, \u00a73 / Eq.4"
+      }
+    ],
+    "update_rules": [
+      {
+        "description": "Advance timestep and evaluate the noisy stochastic gradient of the 2D anisotropic quadratic objective.",
+        "pseudo_code": "t = t + 1; g = [theta_x, anisotropy * theta_y] + noise_std * normal_2d()",
+        "paper_ref": "p.2, Alg.1"
+      },
+      {
+        "description": "Update biased exponential moving averages of the first moment and second raw moment of the gradient.",
+        "pseudo_code": "m = beta1 * m + (1 - beta1) * g; v = beta2 * v + (1 - beta2) * (g * g)",
+        "paper_ref": "p.2, Alg.1"
+      },
+      {
+        "description": "Apply initialization bias correction to the first and second moment estimates when enabled.",
+        "pseudo_code": "m_hat = bias_correction ? m / (1 - beta1^t) : m; v_hat = bias_correction ? v / (1 - beta2^t) : v",
+        "paper_ref": "p.3, \u00a73 / Eq.4"
+      },
+      {
+        "description": "Compute adaptive elementwise parameter update, move theta, and accumulate online regret against the optimum theta* = (0, 0).",
+        "pseudo_code": "delta = alpha * m_hat / (sqrt(v_hat) + 1e-8); theta = theta - delta; cumulative_regret += 0.5 * (theta_x^2 + anisotropy * theta_y^2)",
+        "paper_ref": "p.2, \u00a72.1 / Alg.1"
+      }
+    ],
+    "metrics": [
+      {
+        "name": "loss",
+        "meaning": "Deterministic objective value f(theta_t) = 0.5 * (theta_x^2 + anisotropy * theta_y^2) at timestep t."
+      },
+      {
+        "name": "effective_step_max",
+        "meaning": "Maximum elementwise effective parameter step magnitude max_i |alpha * m_hat_i / (sqrt(v_hat_i) + 1e-8)| at timestep t."
+      },
+      {
+        "name": "avg_regret",
+        "meaning": "Average online regret R(t) / t = cumulative_regret / t measuring convergence rate."
+      }
+    ],
+    "claims": [
+      {
+        "id": "C1",
+        "statement": "With default hyperparameters and bias correction enabled, Adam efficiently minimizes the noisy 2D anisotropic objective, reducing the loss below 1.0 within 200 steps.",
+        "paper_ref": "p.2, \u00a72 / Alg.1",
+        "test": {
+          "param_overrides": {},
+          "steps": 200,
+          "metric": "loss",
+          "check": {
+            "op": "lt",
+            "value": 1.0
+          }
+        }
+      },
+      {
+        "id": "C2",
+        "statement": "As Adam approaches the optimum, the gradient signal-to-noise ratio (m_hat / sqrt(v_hat)) drops toward zero, causing the effective step magnitude to automatically anneal and decrease over time.",
+        "paper_ref": "p.3, \u00a72.1",
+        "test": {
+          "param_overrides": {},
+          "steps": 200,
+          "metric": "effective_step_max",
+          "check": {
+            "op": "decreases",
+            "value": null
+          }
+        }
+      },
+      {
+        "id": "C3",
+        "statement": "Under online convex optimization, Adam's average regret R(T)/T decreases toward zero as the number of iterations grows.",
+        "paper_ref": "p.4, \u00a74 / Corollary 4.2",
+        "test": {
+          "param_overrides": {},
+          "steps": 250,
+          "metric": "avg_regret",
+          "check": {
+            "op": "decreases",
+            "value": null
+          }
+        }
+      },
+      {
+        "id": "C4",
+        "statement": "When beta2 is very close to 1 (0.9999) and initialization bias correction is removed, the underestimated second moment causes excessively large early steps and optimization instability, producing high average regret (> 15.0) over the first 60 steps.",
+        "paper_ref": "p.8, \u00a76.4 / Fig.4",
+        "test": {
+          "param_overrides": {
+            "bias_correction": 0.0,
+            "beta1": 0.0,
+            "beta2": 0.9999,
+            "alpha": 0.1
+          },
+          "steps": 60,
+          "metric": "avg_regret",
+          "check": {
+            "op": "gt",
+            "value": 15.0
+          }
+        }
+      }
+    ]
+  },
+  "code": "function createSim(params, rand) {\n  const p = params || {};\n  const alpha = Number(p.alpha ?? 0.1);\n  const beta1 = Number(p.beta1 ?? 0.9);\n  const beta2 = Number(p.beta2 ?? 0.999);\n  const anisotropy = Number(p.anisotropy ?? 20.0);\n  const noiseStd = Number(p.noise_std ?? 0.1);\n  const useBC = Number(p.bias_correction ?? 1.0) >= 0.5;\n  const eps = 1e-8;\n  const maxHist = 250;\n\n  let thetaX = 3.5;\n  let thetaY = 0.12;\n  let mX = 0.0;\n  let mY = 0.0;\n  let vX = 0.0;\n  let vY = 0.0;\n  let gX = thetaX;\n  let gY = anisotropy * thetaY;\n  let deltaX = 0.0;\n  let deltaY = 0.0;\n  let t = 0;\n  let cumulativeRegret = 0.0;\n\n  function calcLoss(x, y) {\n    return 0.5 * (x * x + anisotropy * y * y);\n  }\n\n  let currentLoss = calcLoss(thetaX, thetaY);\n  let effectiveStepMax = alpha;\n  let avgRegret = currentLoss;\n\n  const traj = [[thetaX, thetaY]];\n  const lossHist = [currentLoss];\n  const regretHist = [avgRegret];\n  const stepHist = [effectiveStepMax];\n\n  function randn() {\n    const u1 = Math.max(1e-12, rand());\n    const u2 = rand();\n    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);\n  }\n\n  function pushCap(arr, val) {\n    arr.push(val);\n    if (arr.length > maxHist) arr.shift();\n  }\n\n  function step() {\n    t += 1;\n    gX = thetaX + noiseStd * randn();\n    gY = anisotropy * thetaY + noiseStd * randn();\n\n    mX = beta1 * mX + (1 - beta1) * gX;\n    mY = beta1 * mY + (1 - beta1) * gY;\n    vX = beta2 * vX + (1 - beta2) * gX * gX;\n    vY = beta2 * vY + (1 - beta2) * gY * gY;\n\n    let mHatX = mX;\n    let mHatY = mY;\n    let vHatX = vX;\n    let vHatY = vY;\n\n    if (useBC) {\n      const bc1 = Math.max(1e-12, 1 - Math.pow(beta1, t));\n      const bc2 = Math.max(1e-12, 1 - Math.pow(beta2, t));\n      mHatX = mX / bc1;\n      mHatY = mY / bc1;\n      vHatX = vX / bc2;\n      vHatY = vY / bc2;\n    }\n\n    deltaX = alpha * mHatX / (Math.sqrt(Math.max(0, vHatX)) + eps);\n    deltaY = alpha * mHatY / (Math.sqrt(Math.max(0, vHatY)) + eps);\n\n    thetaX -= deltaX;\n    thetaY -= deltaY;\n\n    currentLoss = calcLoss(thetaX, thetaY);\n    cumulativeRegret += currentLoss;\n    effectiveStepMax = Math.max(Math.abs(deltaX), Math.abs(deltaY));\n    avgRegret = cumulativeRegret / t;\n\n    pushCap(traj, [thetaX, thetaY]);\n    pushCap(lossHist, currentLoss);\n    pushCap(regretHist, avgRegret);\n    pushCap(stepHist, effectiveStepMax);\n  }\n\n  function getMetrics() {\n    return {\n      loss: currentLoss,\n      effective_step_max: effectiveStepMax,\n      avg_regret: avgRegret\n    };\n  }\n\n  function getState() {\n    return {\n      t,\n      thetaX,\n      thetaY,\n      deltaX,\n      deltaY,\n      loss: currentLoss,\n      effectiveStepMax,\n      avgRegret,\n      anisotropy,\n      alpha,\n      beta1,\n      beta2,\n      useBC,\n      traj: traj.map((pt) => [pt[0], pt[1]]),\n      lossHist: lossHist.slice(),\n      regretHist: regretHist.slice(),\n      stepHist: stepHist.slice()\n    };\n  }\n\n  return { step, getMetrics, getState };\n}\n\nfunction render(ctx, width, height, state) {\n  ctx.fillStyle = '#070b12';\n  ctx.fillRect(0, 0, width, height);\n  if (!state) return;\n\n  const pad = 16;\n  const leftW = Math.max(180, Math.floor(width * 0.63));\n  const rightX = leftW + pad;\n  const rightW = Math.max(120, width - rightX - pad);\n\n  const plotX = pad;\n  const plotY = pad;\n  const plotW = leftW - pad;\n  const plotH = height - pad * 2;\n\n  let maxAbsX = 4.2;\n  let maxAbsY = 1.6;\n  for (let i = 0; i < state.traj.length; i++) {\n    const ax = Math.abs(state.traj[i][0]) * 1.15;\n    const ay = Math.abs(state.traj[i][1]) * 1.15;\n    if (ax > maxAbsX) maxAbsX = ax;\n    if (ay > maxAbsY) maxAbsY = ay;\n  }\n\n  const cx = plotX + plotW * 0.5;\n  const cy = plotY + plotH * 0.5;\n  const scaleX = (plotW * 0.45) / maxAbsX;\n  const scaleY = (plotH * 0.45) / maxAbsY;\n  const toX = (x) => cx + x * scaleX;\n  const toY = (y) => cy - y * scaleY;\n\n  ctx.save();\n  ctx.beginPath();\n  ctx.rect(plotX, plotY, plotW, plotH);\n  ctx.clip();\n\n  ctx.fillStyle = '#0b1220';\n  ctx.fillRect(plotX, plotY, plotW, plotH);\n\n  const levels = [0.25, 1, 3, 8, 20, 50, 120, 300, 800];\n  ctx.lineWidth = 1;\n  for (let i = 0; i < levels.length; i++) {\n    const L = levels[i];\n    const rx = Math.sqrt(2 * L) * scaleX;\n    const ry = Math.sqrt((2 * L) / Math.max(1e-6, state.anisotropy)) * scaleY;\n    if (rx < 2 || ry < 2) continue;\n    ctx.strokeStyle = i % 2 === 0 ? 'rgba(56,189,248,0.22)' : 'rgba(148,163,184,0.14)';\n    ctx.beginPath();\n    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);\n    ctx.stroke();\n  }\n\n  ctx.strokeStyle = 'rgba(226,232,240,0.18)';\n  ctx.beginPath();\n  ctx.moveTo(plotX, cy);\n  ctx.lineTo(plotX + plotW, cy);\n  ctx.moveTo(cx, plotY);\n  ctx.lineTo(cx, plotY + plotH);\n  ctx.stroke();\n\n  ctx.fillStyle = '#22c55e';\n  ctx.beginPath();\n  ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);\n  ctx.fill();\n  ctx.font = '11px monospace';\n  ctx.fillText('theta* (0,0)', cx + 7, cy - 6);\n\n  if (state.traj.length > 1) {\n    ctx.lineWidth = 2;\n    for (let i = 1; i < state.traj.length; i++) {\n      const a = 0.2 + 0.8 * (i / state.traj.length);\n      ctx.strokeStyle = 'rgba(56,189,248,' + a.toFixed(2) + ')';\n      ctx.beginPath();\n      ctx.moveTo(toX(state.traj[i - 1][0]), toY(state.traj[i - 1][1]));\n      ctx.lineTo(toX(state.traj[i][0]), toY(state.traj[i][1]));\n      ctx.stroke();\n    }\n  }\n\n  const px = toX(state.thetaX);\n  const py = toY(state.thetaY);\n  ctx.fillStyle = '#f59e0b';\n  ctx.beginPath();\n  ctx.arc(px, py, 5.5, 0, Math.PI * 2);\n  ctx.fill();\n  ctx.strokeStyle = '#fef3c7';\n  ctx.lineWidth = 1.5;\n  ctx.stroke();\n\n  ctx.strokeStyle = 'rgba(148,163,184,0.35)';\n  ctx.lineWidth = 1;\n  ctx.strokeRect(plotX + 0.5, plotY + 0.5, plotW - 1, plotH - 1);\n\n  ctx.fillStyle = 'rgba(7,11,18,0.82)';\n  ctx.fillRect(plotX + 10, plotY + 10, 215, 92);\n  ctx.strokeStyle = 'rgba(56,189,248,0.35)';\n  ctx.strokeRect(plotX + 10, plotY + 10, 215, 92);\n  ctx.fillStyle = '#e2e8f0';\n  ctx.font = 'bold 12px monospace';\n  ctx.fillText('Adam 2D Anisotropic Surface', plotX + 18, plotY + 27);\n  ctx.font = '11px monospace';\n  ctx.fillStyle = '#38bdf8';\n  ctx.fillText('step t: ' + state.t + '  BC: ' + (state.useBC ? 'ON' : 'OFF'), plotX + 18, plotY + 45);\n  ctx.fillStyle = '#f59e0b';\n  ctx.fillText('loss:   ' + state.loss.toFixed(4), plotX + 18, plotY + 62);\n  ctx.fillStyle = '#22c55e';\n  ctx.fillText('step_m: ' + state.effectiveStepMax.toFixed(4), plotX + 18, plotY + 78);\n  ctx.fillStyle = '#f472b6';\n  ctx.fillText('regret: ' + state.avgRegret.toFixed(4), plotX + 18, plotY + 94);\n  ctx.restore();\n\n  function drawChart(x, y, w, h, title, seriesList) {\n    ctx.fillStyle = '#0b1220';\n    ctx.fillRect(x, y, w, h);\n    ctx.strokeStyle = 'rgba(148,163,184,0.35)';\n    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);\n    ctx.fillStyle = '#e2e8f0';\n    ctx.font = 'bold 11px monospace';\n    ctx.fillText(title, x + 8, y + 16);\n\n    const gx = x + 8;\n    const gy = y + 26;\n    const gw = w - 16;\n    const gh = h - 36;\n    if (gw <= 10 || gh <= 10) return;\n\n    let minV = Infinity;\n    let maxV = -Infinity;\n    for (let s = 0; s < seriesList.length; s++) {\n      const arr = seriesList[s].data;\n      for (let i = 0; i < arr.length; i++) {\n        const v = arr[i];\n        if (Number.isFinite(v)) {\n          if (v < minV) minV = v;\n          if (v > maxV) maxV = v;\n        }\n      }\n    }\n    if (!Number.isFinite(minV)) { minV = 0; maxV = 1; }\n    if (maxV - minV < 1e-6) { maxV = minV + 1; }\n\n    for (let s = 0; s < seriesList.length; s++) {\n      const arr = seriesList[s].data;\n      if (arr.length < 2) continue;\n      ctx.strokeStyle = seriesList[s].color;\n      ctx.lineWidth = 1.8;\n      ctx.beginPath();\n      for (let i = 0; i < arr.length; i++) {\n        const px2 = gx + (i / (arr.length - 1)) * gw;\n        const py2 = gy + gh - ((arr[i] - minV) / (maxV - minV)) * gh;\n        if (i === 0) ctx.moveTo(px2, py2); else ctx.lineTo(px2, py2);\n      }\n      ctx.stroke();\n      ctx.fillStyle = seriesList[s].color;\n      ctx.font = '10px monospace';\n      ctx.fillText(seriesList[s].label, x + w - 70 * (s + 1), y + 16);\n    }\n  }\n\n  const halfH = Math.floor((height - pad * 3) * 0.5);\n  drawChart(rightX, pad, rightW, halfH, 'Loss & Avg Regret', [\n    { data: state.lossHist, color: '#f59e0b', label: 'loss' },\n    { data: state.regretHist, color: '#f472b6', label: 'regret' }\n  ]);\n  drawChart(rightX, pad * 2 + halfH, rightW, height - pad * 3 - halfH, 'Effective Step Max', [\n    { data: state.stepHist, color: '#22c55e', label: 'step_max' }\n  ]);\n}",
+  "verification": [
+    {
+      "claim_id": "C1",
+      "statement": "With default hyperparameters and bias correction enabled, Adam efficiently minimizes the noisy 2D anisotropic objective, reducing the loss below 1.0 within 200 steps.",
+      "paper_ref": "p.2, \u00a72 / Alg.1",
+      "metric": "loss",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0.0035,
+      "measured": "final loss = 0.0035",
+      "expected": "< 1",
+      "summary": "final loss 0.0035 < 1"
+    },
+    {
+      "claim_id": "C2",
+      "statement": "As Adam approaches the optimum, the gradient signal-to-noise ratio (m_hat / sqrt(v_hat)) drops toward zero, causing the effective step magnitude to automatically anneal and decrease over time.",
+      "paper_ref": "p.3, \u00a72.1",
+      "metric": "effective_step_max",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0.001,
+      "measured": "first20%=0.0807 \u2192 last20%=0.0055",
+      "expected": "last20% < first20%",
+      "summary": "effective_step_max 0.0807 \u2192 0.0055 (decreased)"
+    },
+    {
+      "claim_id": "C3",
+      "statement": "Under online convex optimization, Adam's average regret R(T)/T decreases toward zero as the number of iterations grows.",
+      "paper_ref": "p.4, \u00a74 / Corollary 4.2",
+      "metric": "avg_regret",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0.0004,
+      "measured": "first20%=3.0431 \u2192 last20%=0.3258",
+      "expected": "last20% < first20%",
+      "summary": "avg_regret 3.0431 \u2192 0.3258 (decreased)"
+    },
+    {
+      "claim_id": "C4",
+      "statement": "When beta2 is very close to 1 (0.9999) and initialization bias correction is removed, the underestimated second moment causes excessively large early steps and optimization instability, producing high average regret (> 15.0) over the first 60 steps.",
+      "paper_ref": "p.8, \u00a76.4 / Fig.4",
+      "metric": "avg_regret",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0.0017,
+      "measured": "final avg_regret = 16.6822",
+      "expected": "> 15",
+      "summary": "final avg_regret 16.6822 > 15"
+    }
+  ],
+  "repair_log": [],
+  "trace": [
+    {
+      "nodeId": "paper_in",
+      "updates": {
+        "state": "done",
+        "caption": "arxiv-1412.6980",
+        "input": {
+          "arxiv_url": "https://arxiv.org/abs/1412.6980"
+        },
+        "output": {
+          "paper_key": "arxiv-1412.6980",
+          "cached": false
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "extract_spec",
+      "updates": {
+        "state": "done",
+        "caption": "neon \u00b7 59.7 s \u00b7 $0.19 \u00b7 6p, 4c",
+        "input": {
+          "arxiv_url": "https://arxiv.org/abs/1412.6980"
+        },
+        "output": {
+          "title": "Adam: A Method for Stochastic Optimization",
+          "one_line_mechanism": "Adam computes individual adaptive parameter steps from bias-corrected exponential moving averages of the first and second raw gradient moments, simplified here from high-dimensional deep neural networks to a 2D anisotropic noisy quadratic loss surface.",
+          "gate": {
+            "simulatable": true,
+            "toy_plan": "2D anisotropic noisy quadratic Adam optimization",
+            "reason": "Adam's core mechanism\u2014exponentially decaying first and second moment estimates, initialization bias correction, adaptive diagonal preconditioning, and automatic step annealing\u2014depends only on elementwise first-order gradient updates and is faithfully captured on a 2D anisotropic stochastic objective within a few scalars of state.",
+            "closest_toy_mechanism": "2D anisotropic quadratic objective with additive Gaussian gradient noise optimized via Adam's exact Algorithm 1 moment and bias-correction updates."
+          },
+          "state_variables": [
+            {
+              "name": "theta",
+              "meaning": "2D parameter vector (theta_x, theta_y) being minimized on the anisotropic objective surface."
+            },
+            {
+              "name": "m",
+              "meaning": "Biased first moment vector (exponential moving average of stochastic gradients)."
+            },
+            {
+              "name": "v",
+              "meaning": "Biased second raw moment vector (exponential moving average of elementwise squared gradients)."
+            },
+            {
+              "name": "t",
+              "meaning": "Discrete iteration counter used for initialization bias-correction terms (1 - beta1^t) and (1 - beta2^t)."
+            },
+            {
+              "name": "cumulative_regret",
+              "meaning": "Running sum of suboptimality gaps f(theta_k) - f(theta*) across steps k = 1..t for online regret tracking."
+            }
+          ],
+          "parameters": [
+            {
+              "name": "alpha",
+              "symbol": "alpha",
+              "default": 0.1,
+              "min": 0.005,
+              "max": 1,
+              "step": 0.005,
+              "meaning": "Stepsize hyperparameter that approximately upper-bounds the effective parameter update magnitude per step.",
+              "paper_ref": "p.2, Alg.1"
+            },
+            {
+              "name": "beta1",
+              "symbol": "beta_1",
+              "default": 0.9,
+              "min": 0,
+              "max": 0.99,
+              "step": 0.01,
+              "meaning": "Exponential decay rate for the first moment (mean gradient) estimate.",
+              "paper_ref": "p.2, Alg.1"
+            },
+            {
+              "name": "beta2",
+              "symbol": "beta_2",
+              "default": 0.999,
+              "min": 0.5,
+              "max": 0.9999,
+              "step": 0.0001,
+              "meaning": "Exponential decay rate for the second raw moment (uncentered variance) estimate.",
+              "paper_ref": "p.2, Alg.1"
+            },
+            {
+              "name": "anisotropy",
+              "symbol": "c_y",
+              "default": 20,
+              "min": 1,
+              "max": 100,
+              "step": 1,
+              "meaning": "Curvature scaling factor along theta_y relative to theta_x in f(theta) = 0.5 * (theta_x^2 + anisotropy * theta_y^2), testing Adam's invariance to diagonal gradient rescaling.",
+              "paper_ref": "p.3, \u00a72.1"
+            },
+            {
+              "name": "noise_std",
+              "symbol": "sigma",
+              "default": 0.1,
+              "min": 0,
+              "max": 2,
+              "step": 0.05,
+              "meaning": "Standard deviation of additive zero-mean Gaussian noise simulating stochastic objective gradients.",
+              "paper_ref": "p.2, \u00a72"
+            },
+            {
+              "name": "bias_correction",
+              "symbol": "bc",
+              "default": 1,
+              "min": 0,
+              "max": 1,
+              "step": 1,
+              "meaning": "Binary toggle (1 = enabled, 0 = disabled) controlling division by (1 - beta1^t) and (1 - beta2^t) to counteract zero-initialization bias.",
+              "paper_ref": "p.3, \u00a73 / Eq.4"
+            }
+          ],
+          "update_rules": [
+            {
+              "description": "Advance timestep and evaluate the noisy stochastic gradient of the 2D anisotropic quadratic objective.",
+              "pseudo_code": "t = t + 1; g = [theta_x, anisotropy * theta_y] + noise_std * normal_2d()",
+              "paper_ref": "p.2, Alg.1"
+            },
+            {
+              "description": "Update biased exponential moving averages of the first moment and second raw moment of the gradient.",
+              "pseudo_code": "m = beta1 * m + (1 - beta1) * g; v = beta2 * v + (1 - beta2) * (g * g)",
+              "paper_ref": "p.2, Alg.1"
+            },
+            {
+              "description": "Apply initialization bias correction to the first and second moment estimates when enabled.",
+              "pseudo_code": "m_hat = bias_correction ? m / (1 - beta1^t) : m; v_hat = bias_correction ? v / (1 - beta2^t) : v",
+              "paper_ref": "p.3, \u00a73 / Eq.4"
+            },
+            {
+              "description": "Compute adaptive elementwise parameter update, move theta, and accumulate online regret against the optimum theta* = (0, 0).",
+              "pseudo_code": "delta = alpha * m_hat / (sqrt(v_hat) + 1e-8); theta = theta - delta; cumulative_regret += 0.5 * (theta_x^2 + anisotropy * theta_y^2)",
+              "paper_ref": "p.2, \u00a72.1 / Alg.1"
+            }
+          ],
+          "metrics": [
+            {
+              "name": "loss",
+              "meaning": "Deterministic objective value f(theta_t) = 0.5 * (theta_x^2 + anisotropy * theta_y^2) at timestep t."
+            },
+            {
+              "name": "effective_step_max",
+              "meaning": "Maximum elementwise effective parameter step magnitude max_i |alpha * m_hat_i / (sqrt(v_hat_i) + 1e-8)| at timestep t."
+            },
+            {
+              "name": "avg_regret",
+              "meaning": "Average online regret R(t) / t = cumulative_regret / t measuring convergence rate."
+            }
+          ],
+          "claims": [
+            {
+              "id": "C1",
+              "statement": "With default hyperparameters and bias correction enabled, Adam efficiently minimizes the noisy 2D anisotropic objective, reducing the loss below 1.0 within 200 steps.",
+              "paper_ref": "p.2, \u00a72 / Alg.1",
+              "test": {
+                "param_overrides": {},
+                "steps": 200,
+                "metric": "loss",
+                "check": {
+                  "op": "lt",
+                  "value": 1
+                }
+              }
+            },
+            {
+              "id": "C2",
+              "statement": "As Adam approaches the optimum, the gradient signal-to-noise ratio (m_hat / sqrt(v_hat)) drops toward zero, causing the effective step magnitude to automatically anneal and decrease over time.",
+              "paper_ref": "p.3, \u00a72.1",
+              "test": {
+                "param_overrides": {},
+                "steps": 200,
+                "metric": "effective_step_max",
+                "check": {
+                  "op": "decreases",
+                  "value": null
+                }
+              }
+            },
+            {
+              "id": "C3",
+              "statement": "Under online convex optimization, Adam's average regret R(T)/T decreases toward zero as the number of iterations grows.",
+              "paper_ref": "p.4, \u00a74 / Corollary 4.2",
+              "test": {
+                "param_overrides": {},
+                "steps": 250,
+                "metric": "avg_regret",
+                "check": {
+                  "op": "decreases",
+                  "value": null
+                }
+              }
+            },
+            {
+              "id": "C4",
+              "statement": "When beta2 is very close to 1 (0.9999) and initialization bias correction is removed, the underestimated second moment causes excessively large early steps and optimization instability, producing high average regret (> 15.0) over the first 60 steps.",
+              "paper_ref": "p.8, \u00a76.4 / Fig.4",
+              "test": {
+                "param_overrides": {
+                  "bias_correction": 0,
+                  "beta1": 0,
+                  "beta2": 0.9999,
+                  "alpha": 0.1
+                },
+                "steps": 60,
+                "metric": "avg_regret",
+                "check": {
+                  "op": "gt",
+                  "value": 15
+                }
+              }
+            }
+          ]
+        },
+        "meta": {
+          "stage": "extract_spec",
+          "model": "gemini-4-neon",
+          "fell_back": false,
+          "ms": 59666,
+          "fallback_from": null,
+          "input_tokens": 25758,
+          "output_tokens": 2441,
+          "thought_tokens": 4975,
+          "cost_usd": 0.188514,
+          "sig": "ee99a8b44e1778321adf4f319d457238cadd629f29eeaf0c887f136d9c8b98f0"
+        }
+      }
+    },
+    {
+      "nodeId": "gate",
+      "updates": {
+        "state": "done",
+        "caption": "toy plan: 2D anisotropic noisy quadratic Adam optimization",
+        "input": {
+          "title": "Adam: A Method for Stochastic Optimization",
+          "one_line_mechanism": "Adam computes individual adaptive parameter steps from bias-corrected exponential moving averages of the first and second raw gradient moments, simplified here from high-dimensional deep neural networks to a 2D anisotropic noisy quadratic loss surface."
+        },
+        "output": {
+          "simulatable": true,
+          "toy_plan": "2D anisotropic noisy quadratic Adam optimization",
+          "reason": "Adam's core mechanism\u2014exponentially decaying first and second moment estimates, initialization bias correction, adaptive diagonal preconditioning, and automatic step annealing\u2014depends only on elementwise first-order gradient updates and is faithfully captured on a 2D anisotropic stochastic objective within a few scalars of state.",
+          "closest_toy_mechanism": "2D anisotropic quadratic objective with additive Gaussian gradient noise optimized via Adam's exact Algorithm 1 moment and bias-correction updates."
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "not_simulatable",
+      "updates": {
+        "state": "skipped",
+        "caption": "skipped (simulatable)",
+        "input": {
+          "simulatable": true,
+          "toy_plan": "2D anisotropic noisy quadratic Adam optimization",
+          "reason": "Adam's core mechanism\u2014exponentially decaying first and second moment estimates, initialization bias correction, adaptive diagonal preconditioning, and automatic step annealing\u2014depends only on elementwise first-order gradient updates and is faithfully captured on a 2D anisotropic stochastic objective within a few scalars of state.",
+          "closest_toy_mechanism": "2D anisotropic quadratic objective with additive Gaussian gradient noise optimized via Adam's exact Algorithm 1 moment and bias-correction updates."
+        },
+        "output": null,
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "write_code",
+      "updates": {
+        "state": "done",
+        "caption": "neon \u00b7 112.1 s \u00b7 $0.24 \u00b7 290 lines",
+        "input": {
+          "title": "Adam: A Method for Stochastic Optimization",
+          "one_line_mechanism": "Adam computes individual adaptive parameter steps from bias-corrected exponential moving averages of the first and second raw gradient moments, simplified here from high-dimensional deep neural networks to a 2D anisotropic noisy quadratic loss surface.",
+          "gate": {
+            "simulatable": true,
+            "toy_plan": "2D anisotropic noisy quadratic Adam optimization",
+            "reason": "Adam's core mechanism\u2014exponentially decaying first and second moment estimates, initialization bias correction, adaptive diagonal preconditioning, and automatic step annealing\u2014depends only on elementwise first-order gradient updates and is faithfully captured on a 2D anisotropic stochastic objective within a few scalars of state.",
+            "closest_toy_mechanism": "2D anisotropic quadratic objective with additive Gaussian gradient noise optimized via Adam's exact Algorithm 1 moment and bias-correction updates."
+          },
+          "state_variables": [
+            {
+              "name": "theta",
+              "meaning": "2D parameter vector (theta_x, theta_y) being minimized on the anisotropic objective surface."
+            },
+            {
+              "name": "m",
+              "meaning": "Biased first moment vector (exponential moving average of stochastic gradients)."
+            },
+            {
+              "name": "v",
+              "meaning": "Biased second raw moment vector (exponential moving average of elementwise squared gradients)."
+            },
+            {
+              "name": "t",
+              "meaning": "Discrete iteration counter used for initialization bias-correction terms (1 - beta1^t) and (1 - beta2^t)."
+            },
+            {
+              "name": "cumulative_regret",
+              "meaning": "Running sum of suboptimality gaps f(theta_k) - f(theta*) across steps k = 1..t for online regret tracking."
+            }
+          ],
+          "parameters": [
+            {
+              "name": "alpha",
+              "symbol": "alpha",
+              "default": 0.1,
+              "min": 0.005,
+              "max": 1,
+              "step": 0.005,
+              "meaning": "Stepsize hyperparameter that approximately upper-bounds the effective parameter update magnitude per step.",
+              "paper_ref": "p.2, Alg.1"
+            },
+            {
+              "name": "beta1",
+              "symbol": "beta_1",
+              "default": 0.9,
+              "min": 0,
+              "max": 0.99,
+              "step": 0.01,
+              "meaning": "Exponential decay rate for the first moment (mean gradient) estimate.",
+              "paper_ref": "p.2, Alg.1"
+            },
+            {
+              "name": "beta2",
+              "symbol": "beta_2",
+              "default": 0.999,
+              "min": 0.5,
+              "max": 0.9999,
+              "step": 0.0001,
+              "meaning": "Exponential decay rate for the second raw moment (uncentered variance) estimate.",
+              "paper_ref": "p.2, Alg.1"
+            },
+            {
+              "name": "anisotropy",
+              "symbol": "c_y",
+              "default": 20,
+              "min": 1,
+              "max": 100,
+              "step": 1,
+              "meaning": "Curvature scaling factor along theta_y relative to theta_x in f(theta) = 0.5 * (theta_x^2 + anisotropy * theta_y^2), testing Adam's invariance to diagonal gradient rescaling.",
+              "paper_ref": "p.3, \u00a72.1"
+            },
+            {
+              "name": "noise_std",
+              "symbol": "sigma",
+              "default": 0.1,
+              "min": 0,
+              "max": 2,
+              "step": 0.05,
+              "meaning": "Standard deviation of additive zero-mean Gaussian noise simulating stochastic objective gradients.",
+              "paper_ref": "p.2, \u00a72"
+            },
+            {
+              "name": "bias_correction",
+              "symbol": "bc",
+              "default": 1,
+              "min": 0,
+              "max": 1,
+              "step": 1,
+              "meaning": "Binary toggle (1 = enabled, 0 = disabled) controlling division by (1 - beta1^t) and (1 - beta2^t) to counteract zero-initialization bias.",
+              "paper_ref": "p.3, \u00a73 / Eq.4"
+            }
+          ],
+          "update_rules": [
+            {
+              "description": "Advance timestep and evaluate the noisy stochastic gradient of the 2D anisotropic quadratic objective.",
+              "pseudo_code": "t = t + 1; g = [theta_x, anisotropy * theta_y] + noise_std * normal_2d()",
+              "paper_ref": "p.2, Alg.1"
+            },
+            {
+              "description": "Update biased exponential moving averages of the first moment and second raw moment of the gradient.",
+              "pseudo_code": "m = beta1 * m + (1 - beta1) * g; v = beta2 * v + (1 - beta2) * (g * g)",
+              "paper_ref": "p.2, Alg.1"
+            },
+            {
+              "description": "Apply initialization bias correction to the first and second moment estimates when enabled.",
+              "pseudo_code": "m_hat = bias_correction ? m / (1 - beta1^t) : m; v_hat = bias_correction ? v / (1 - beta2^t) : v",
+              "paper_ref": "p.3, \u00a73 / Eq.4"
+            },
+            {
+              "description": "Compute adaptive elementwise parameter update, move theta, and accumulate online regret against the optimum theta* = (0, 0).",
+              "pseudo_code": "delta = alpha * m_hat / (sqrt(v_hat) + 1e-8); theta = theta - delta; cumulative_regret += 0.5 * (theta_x^2 + anisotropy * theta_y^2)",
+              "paper_ref": "p.2, \u00a72.1 / Alg.1"
+            }
+          ],
+          "metrics": [
+            {
+              "name": "loss",
+              "meaning": "Deterministic objective value f(theta_t) = 0.5 * (theta_x^2 + anisotropy * theta_y^2) at timestep t."
+            },
+            {
+              "name": "effective_step_max",
+              "meaning": "Maximum elementwise effective parameter step magnitude max_i |alpha * m_hat_i / (sqrt(v_hat_i) + 1e-8)| at timestep t."
+            },
+            {
+              "name": "avg_regret",
+              "meaning": "Average online regret R(t) / t = cumulative_regret / t measuring convergence rate."
+            }
+          ],
+          "claims": [
+            {
+              "id": "C1",
+              "statement": "With default hyperparameters and bias correction enabled, Adam efficiently minimizes the noisy 2D anisotropic objective, reducing the loss below 1.0 within 200 steps.",
+              "paper_ref": "p.2, \u00a72 / Alg.1",
+              "test": {
+                "param_overrides": {},
+                "steps": 200,
+                "metric": "loss",
+                "check": {
+                  "op": "lt",
+                  "value": 1
+                }
+              }
+            },
+            {
+              "id": "C2",
+              "statement": "As Adam approaches the optimum, the gradient signal-to-noise ratio (m_hat / sqrt(v_hat)) drops toward zero, causing the effective step magnitude to automatically anneal and decrease over time.",
+              "paper_ref": "p.3, \u00a72.1",
+              "test": {
+                "param_overrides": {},
+                "steps": 200,
+                "metric": "effective_step_max",
+                "check": {
+                  "op": "decreases",
+                  "value": null
+                }
+              }
+            },
+            {
+              "id": "C3",
+              "statement": "Under online convex optimization, Adam's average regret R(T)/T decreases toward zero as the number of iterations grows.",
+              "paper_ref": "p.4, \u00a74 / Corollary 4.2",
+              "test": {
+                "param_overrides": {},
+                "steps": 250,
+                "metric": "avg_regret",
+                "check": {
+                  "op": "decreases",
+                  "value": null
+                }
+              }
+            },
+            {
+              "id": "C4",
+              "statement": "When beta2 is very close to 1 (0.9999) and initialization bias correction is removed, the underestimated second moment causes excessively large early steps and optimization instability, producing high average regret (> 15.0) over the first 60 steps.",
+              "paper_ref": "p.8, \u00a76.4 / Fig.4",
+              "test": {
+                "param_overrides": {
+                  "bias_correction": 0,
+                  "beta1": 0,
+                  "beta2": 0.9999,
+                  "alpha": 0.1
+                },
+                "steps": 60,
+                "metric": "avg_regret",
+                "check": {
+                  "op": "gt",
+                  "value": 15
+                }
+              }
+            }
+          ]
+        },
+        "output": "function createSim(params, rand) {\n  const p = params || {};\n  const alpha = Number(p.alpha ?? 0.1);\n  const beta1 = Number(p.beta1 ?? 0.9);\n  const beta2 = Number(p.beta2 ?? 0.999);\n  const anisotropy = Number(p.anisotropy ?? 20.0);\n  const noiseStd = Number(p.noise_std ?? 0.1);\n  const useBC = Number(p.bias_correction ?? 1.0) >= 0.5;\n  const eps = 1e-8;\n  const maxHist = 250;\n\n  let thetaX = 3.5;\n  let thetaY = 0.12;\n  let mX = 0.0;\n  let mY = 0.0;\n  let vX = 0.0;\n  let vY = 0.0;\n  let gX = thetaX;\n  let gY = anisotropy * thetaY;\n  let deltaX = 0.0;\n  let deltaY = 0.0;\n  let t = 0;\n  let cumulativeRegret = 0.0;\n\n  function calcLoss(x, y) {\n    return 0.5 * (x * x + anisotropy * y * y);\n  }\n\n  let currentLoss = calcLoss(thetaX, thetaY);\n  let effectiveStepMax = alpha;\n  let avgRegret = currentLoss;\n\n  const traj = [[thetaX, thetaY]];\n  const lossHist = [currentLoss];\n  const regretHist = [avgRegret];\n  const stepHist = [effectiveStepMax];\n\n  function randn() {\n    const u1 = Math.max(1e-12, rand());\n    const u2 = rand();\n    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);\n  }\n\n  function pushCap(arr, val) {\n    arr.push(val);\n    if (arr.length > maxHist) arr.shift();\n  }\n\n  function step() {\n    t += 1;\n    gX = thetaX + noiseStd * randn();\n    gY = anisotropy * thetaY + noiseStd * randn();\n\n    mX = beta1 * mX + (1 - beta1) * gX;\n    mY = beta1 * mY + (1 - beta1) * gY;\n    vX = beta2 * vX + (1 - beta2) * gX * gX;\n    vY = beta2 * vY + (1 - beta2) * gY * gY;\n\n    let mHatX = mX;\n    let mHatY = mY;\n    let vHatX = vX;\n    let vHatY = vY;\n\n    if (useBC) {\n      const bc1 = Math.max(1e-12, 1 - Math.pow(beta1, t));\n      const bc2 = Math.max(1e-12, 1 - Math.pow(beta2, t));\n      mHatX = mX / bc1;\n      mHatY = mY / bc1;\n      vHatX = vX / bc2;\n      vHatY = vY / bc2;\n    }\n\n    deltaX = alpha * mHatX / (Math.sqrt(Math.max(0, vHatX)) + eps);\n    deltaY = alpha * mHatY / (Math.sqrt(Math.max(0, vHatY)) + eps);\n\n    thetaX -= deltaX;\n    thetaY -= deltaY;\n\n    currentLoss = calcLoss(thetaX, thetaY);\n    cumulativeRegret += currentLoss;\n    effectiveStepMax = Math.max(Math.abs(deltaX), Math.abs(deltaY));\n    avgRegret = cumulativeRegret / t;\n\n    pushCap(traj, [thetaX, thetaY]);\n    pushCap(lossHist, currentLoss);\n    pushCap(regretHist, avgRegret);\n    pushCap(stepHist, effectiveStepMax);\n  }\n\n  function getMetrics() {\n    return {\n      loss: currentLoss,\n      effective_step_max: effectiveStepMax,\n      avg_regret: avgRegret\n    };\n  }\n\n  function getState() {\n    return {\n      t,\n      thetaX,\n      thetaY,\n      deltaX,\n      deltaY,\n      loss: currentLoss,\n      effectiveStepMax,\n      avgRegret,\n      anisotropy,\n      alpha,\n      beta1,\n      beta2,\n      useBC,\n      traj: traj.map((pt) => [pt[0], pt[1]]),\n      lossHist: lossHist.slice(),\n      regretHist: regretHist.slice(),\n      stepHist: stepHist.slice()\n    };\n  }\n\n  return { step, getMetrics, getState };\n}\n\nfunction render(ctx, width, height, state) {\n  ctx.fillStyle = '#070b12';\n  ctx.fillRect(0, 0, width, height);\n  if (!state) return;\n\n  const pad = 16;\n  const leftW = Math.max(180, Math.floor(width * 0.63));\n  const rightX = leftW + pad;\n  const rightW = Math.max(120, width - rightX - pad);\n\n  const plotX = pad;\n  const plotY = pad;\n  const plotW = leftW - pad;\n  const plotH = height - pad * 2;\n\n  let maxAbsX = 4.2;\n  let maxAbsY = 1.6;\n  for (let i = 0; i < state.traj.length; i++) {\n    const ax = Math.abs(state.traj[i][0]) * 1.15;\n    const ay = Math.abs(state.traj[i][1]) * 1.15;\n    if (ax > maxAbsX) maxAbsX = ax;\n    if (ay > maxAbsY) maxAbsY = ay;\n  }\n\n  const cx = plotX + plotW * 0.5;\n  const cy = plotY + plotH * 0.5;\n  const scaleX = (plotW * 0.45) / maxAbsX;\n  const scaleY = (plotH * 0.45) / maxAbsY;\n  const toX = (x) => cx + x * scaleX;\n  const toY = (y) => cy - y * scaleY;\n\n  ctx.save();\n  ctx.beginPath();\n  ctx.rect(plotX, plotY, plotW, plotH);\n  ctx.clip();\n\n  ctx.fillStyle = '#0b1220';\n  ctx.fillRect(plotX, plotY, plotW, plotH);\n\n  const levels = [0.25, 1, 3, 8, 20, 50, 120, 300, 800];\n  ctx.lineWidth = 1;\n  for (let i = 0; i < levels.length; i++) {\n    const L = levels[i];\n    const rx = Math.sqrt(2 * L) * scaleX;\n    const ry = Math.sqrt((2 * L) / Math.max(1e-6, state.anisotropy)) * scaleY;\n    if (rx < 2 || ry < 2) continue;\n    ctx.strokeStyle = i % 2 === 0 ? 'rgba(56,189,248,0.22)' : 'rgba(148,163,184,0.14)';\n    ctx.beginPath();\n    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);\n    ctx.stroke();\n  }\n\n  ctx.strokeStyle = 'rgba(226,232,240,0.18)';\n  ctx.beginPath();\n  ctx.moveTo(plotX, cy);\n  ctx.lineTo(plotX + plotW, cy);\n  ctx.moveTo(cx, plotY);\n  ctx.lineTo(cx, plotY + plotH);\n  ctx.stroke();\n\n  ctx.fillStyle = '#22c55e';\n  ctx.beginPath();\n  ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);\n  ctx.fill();\n  ctx.font = '11px monospace';\n  ctx.fillText('theta* (0,0)', cx + 7, cy - 6);\n\n  if (state.traj.length > 1) {\n    ctx.lineWidth = 2;\n    for (let i = 1; i < state.traj.length; i++) {\n      const a = 0.2 + 0.8 * (i / state.traj.length);\n      ctx.strokeStyle = 'rgba(56,189,248,' + a.toFixed(2) + ')';\n      ctx.beginPath();\n      ctx.moveTo(toX(state.traj[i - 1][0]), toY(state.traj[i - 1][1]));\n      ctx.lineTo(toX(state.traj[i][0]), toY(state.traj[i][1]));\n      ctx.stroke();\n    }\n  }\n\n  const px = toX(state.thetaX);\n  const py = toY(state.thetaY);\n  ctx.fillStyle = '#f59e0b';\n  ctx.beginPath();\n  ctx.arc(px, py, 5.5, 0, Math.PI * 2);\n  ctx.fill();\n  ctx.strokeStyle = '#fef3c7';\n  ctx.lineWidth = 1.5;\n  ctx.stroke();\n\n  ctx.strokeStyle = 'rgba(148,163,184,0.35)';\n  ctx.lineWidth = 1;\n  ctx.strokeRect(plotX + 0.5, plotY + 0.5, plotW - 1, plotH - 1);\n\n  ctx.fillStyle = 'rgba(7,11,18,0.82)';\n  ctx.fillRect(plotX + 10, plotY + 10, 215, 92);\n  ctx.strokeStyle = 'rgba(56,189,248,0.35)';\n  ctx.strokeRect(plotX + 10, plotY + 10, 215, 92);\n  ctx.fillStyle = '#e2e8f0';\n  ctx.font = 'bold 12px monospace';\n  ctx.fillText('Adam 2D Anisotropic Surface', plotX + 18, plotY + 27);\n  ctx.font = '11px monospace';\n  ctx.fillStyle = '#38bdf8';\n  ctx.fillText('step t: ' + state.t + '  BC: ' + (state.useBC ? 'ON' : 'OFF'), plotX + 18, plotY + 45);\n  ctx.fillStyle = '#f59e0b';\n  ctx.fillText('loss:   ' + state.loss.toFixed(4), plotX + 18, plotY + 62);\n  ctx.fillStyle = '#22c55e';\n  ctx.fillText('step_m: ' + state.effectiveStepMax.toFixed(4), plotX + 18, plotY + 78);\n  ctx.fillStyle = '#f472b6';\n  ctx.fillText('regret: ' + state.avgRegret.toFixed(4), plotX + 18, plotY + 94);\n  ctx.restore();\n\n  function drawChart(x, y, w, h, title, seriesList) {\n    ctx.fillStyle = '#0b1220';\n    ctx.fillRect(x, y, w, h);\n    ctx.strokeStyle = 'rgba(148,163,184,0.35)';\n    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);\n    ctx.fillStyle = '#e2e8f0';\n    ctx.font = 'bold 11px monospace';\n    ctx.fillText(title, x + 8, y + 16);\n\n    const gx = x + 8;\n    const gy = y + 26;\n    const gw = w - 16;\n    const gh = h - 36;\n    if (gw <= 10 || gh <= 10) return;\n\n    let minV = Infinity;\n    let maxV = -Infinity;\n    for (let s = 0; s < seriesList.length; s++) {\n      const arr = seriesList[s].data;\n      for (let i = 0; i < arr.length; i++) {\n        const v = arr[i];\n        if (Number.isFinite(v)) {\n          if (v < minV) minV = v;\n          if (v > maxV) maxV = v;\n        }\n      }\n    }\n    if (!Number.isFinite(minV)) { minV = 0; maxV = 1; }\n    if (maxV - minV < 1e-6) { maxV = minV + 1; }\n\n    for (let s = 0; s < seriesList.length; s++) {\n      const arr = seriesList[s].data;\n      if (arr.length < 2) continue;\n      ctx.strokeStyle = seriesList[s].color;\n      ctx.lineWidth = 1.8;\n      ctx.beginPath();\n      for (let i = 0; i < arr.length; i++) {\n        const px2 = gx + (i / (arr.length - 1)) * gw;\n        const py2 = gy + gh - ((arr[i] - minV) / (maxV - minV)) * gh;\n        if (i === 0) ctx.moveTo(px2, py2); else ctx.lineTo(px2, py2);\n      }\n      ctx.stroke();\n      ctx.fillStyle = seriesList[s].color;\n      ctx.font = '10px monospace';\n      ctx.fillText(seriesList[s].label, x + w - 70 * (s + 1), y + 16);\n    }\n  }\n\n  const halfH = Math.floor((height - pad * 3) * 0.5);\n  drawChart(rightX, pad, rightW, halfH, 'Loss & Avg Regret', [\n    { data: state.lossHist, color: '#f59e0b', label: 'loss' },\n    { data: state.regretHist, color: '#f472b6', label: 'regret' }\n  ]);\n  drawChart(rightX, pad * 2 + halfH, rightW, height - pad * 3 - halfH, 'Effective Step Max', [\n    { data: state.stepHist, color: '#22c55e', label: 'step_max' }\n  ]);\n}",
+        "meta": {
+          "stage": "write_code",
+          "model": "gemini-4-neon",
+          "fell_back": false,
+          "ms": 112084,
+          "fallback_from": null,
+          "input_tokens": 3341,
+          "output_tokens": 3793,
+          "thought_tokens": 11769,
+          "cost_usd": 0.243453,
+          "sig": "93aaca03079c5c510e3dc5f913652a629385dcd07a15ce60cc6d8bf8a8d471d3"
+        }
+      }
+    },
+    {
+      "nodeId": "sandbox",
+      "updates": {
+        "state": "done",
+        "caption": "ok \u00b7 0.01 ms/step \u00b7 117 nums",
+        "input": {
+          "seed": 42,
+          "params": {
+            "alpha": 0.1,
+            "beta1": 0.9,
+            "beta2": 0.999,
+            "anisotropy": 20,
+            "noise_std": 0.1,
+            "bias_correction": 1
+          },
+          "code_lines": 290
+        },
+        "output": {
+          "ok": true,
+          "avgStepMs": 0.015,
+          "maxStepMs": 0.2,
+          "stateNumbers": 117,
+          "tooSlow": false,
+          "stateTooBig": false
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "verify",
+      "updates": {
+        "state": "done",
+        "caption": "4/4 claims pass",
+        "input": [
+          {
+            "id": "C1",
+            "metric": "loss",
+            "check": {
+              "op": "lt",
+              "value": 1
+            },
+            "steps": 200
+          },
+          {
+            "id": "C2",
+            "metric": "effective_step_max",
+            "check": {
+              "op": "decreases",
+              "value": null
+            },
+            "steps": 200
+          },
+          {
+            "id": "C3",
+            "metric": "avg_regret",
+            "check": {
+              "op": "decreases",
+              "value": null
+            },
+            "steps": 250
+          },
+          {
+            "id": "C4",
+            "metric": "avg_regret",
+            "check": {
+              "op": "gt",
+              "value": 15
+            },
+            "steps": 60
+          }
+        ],
+        "output": [
+          {
+            "claim_id": "C1",
+            "statement": "With default hyperparameters and bias correction enabled, Adam efficiently minimizes the noisy 2D anisotropic objective, reducing the loss below 1.0 within 200 steps.",
+            "paper_ref": "p.2, \u00a72 / Alg.1",
+            "metric": "loss",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0.0035,
+            "measured": "final loss = 0.0035",
+            "expected": "< 1",
+            "summary": "final loss 0.0035 < 1"
+          },
+          {
+            "claim_id": "C2",
+            "statement": "As Adam approaches the optimum, the gradient signal-to-noise ratio (m_hat / sqrt(v_hat)) drops toward zero, causing the effective step magnitude to automatically anneal and decrease over time.",
+            "paper_ref": "p.3, \u00a72.1",
+            "metric": "effective_step_max",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0.001,
+            "measured": "first20%=0.0807 \u2192 last20%=0.0055",
+            "expected": "last20% < first20%",
+            "summary": "effective_step_max 0.0807 \u2192 0.0055 (decreased)"
+          },
+          {
+            "claim_id": "C3",
+            "statement": "Under online convex optimization, Adam's average regret R(T)/T decreases toward zero as the number of iterations grows.",
+            "paper_ref": "p.4, \u00a74 / Corollary 4.2",
+            "metric": "avg_regret",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0.0004,
+            "measured": "first20%=3.0431 \u2192 last20%=0.3258",
+            "expected": "last20% < first20%",
+            "summary": "avg_regret 3.0431 \u2192 0.3258 (decreased)"
+          },
+          {
+            "claim_id": "C4",
+            "statement": "When beta2 is very close to 1 (0.9999) and initialization bias correction is removed, the underestimated second moment causes excessively large early steps and optimization instability, producing high average regret (> 15.0) over the first 60 steps.",
+            "paper_ref": "p.8, \u00a76.4 / Fig.4",
+            "metric": "avg_regret",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0.0017,
+            "measured": "final avg_regret = 16.6822",
+            "expected": "> 15",
+            "summary": "final avg_regret 16.6822 > 15"
+          }
+        ],
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "repair",
+      "repairRound": 0,
+      "updates": {
+        "state": "skipped",
+        "caption": "repair 0/2 \u00b7 not needed",
+        "input": null,
+        "output": null,
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "ready",
+      "updates": {
+        "state": "done",
+        "caption": "4/4 claims pass",
+        "input": {
+          "rounds": 0
+        },
+        "output": {
+          "status": "ready",
+          "verification": [
+            {
+              "claim_id": "C1",
+              "statement": "With default hyperparameters and bias correction enabled, Adam efficiently minimizes the noisy 2D anisotropic objective, reducing the loss below 1.0 within 200 steps.",
+              "paper_ref": "p.2, \u00a72 / Alg.1",
+              "metric": "loss",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0.0035,
+              "measured": "final loss = 0.0035",
+              "expected": "< 1",
+              "summary": "final loss 0.0035 < 1"
+            },
+            {
+              "claim_id": "C2",
+              "statement": "As Adam approaches the optimum, the gradient signal-to-noise ratio (m_hat / sqrt(v_hat)) drops toward zero, causing the effective step magnitude to automatically anneal and decrease over time.",
+              "paper_ref": "p.3, \u00a72.1",
+              "metric": "effective_step_max",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0.001,
+              "measured": "first20%=0.0807 \u2192 last20%=0.0055",
+              "expected": "last20% < first20%",
+              "summary": "effective_step_max 0.0807 \u2192 0.0055 (decreased)"
+            },
+            {
+              "claim_id": "C3",
+              "statement": "Under online convex optimization, Adam's average regret R(T)/T decreases toward zero as the number of iterations grows.",
+              "paper_ref": "p.4, \u00a74 / Corollary 4.2",
+              "metric": "avg_regret",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0.0004,
+              "measured": "first20%=3.0431 \u2192 last20%=0.3258",
+              "expected": "last20% < first20%",
+              "summary": "avg_regret 3.0431 \u2192 0.3258 (decreased)"
+            },
+            {
+              "claim_id": "C4",
+              "statement": "When beta2 is very close to 1 (0.9999) and initialization bias correction is removed, the underestimated second moment causes excessively large early steps and optimization instability, producing high average regret (> 15.0) over the first 60 steps.",
+              "paper_ref": "p.8, \u00a76.4 / Fig.4",
+              "metric": "avg_regret",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0.0017,
+              "measured": "final avg_regret = 16.6822",
+              "expected": "> 15",
+              "summary": "final avg_regret 16.6822 > 15"
+            }
+          ]
+        },
+        "meta": null
+      }
+    }
+  ],
+  "budget": {
+    "ok": true,
+    "avgStepMs": 0.015,
+    "maxStepMs": 0.2,
+    "stateNumbers": 117,
+    "tooSlow": false,
+    "stateTooBig": false
+  },
+  "total_cost_usd": 0.431967,
+  "saved_at": "2026-12-05T03:55:55.911130+00:00"
+}

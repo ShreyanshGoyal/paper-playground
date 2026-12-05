@@ -1,0 +1,949 @@
+{
+  "paper_key": "arxiv-1904.09751",
+  "arxiv_url": "https://arxiv.org/abs/1904.09751",
+  "model": "gemini-4-neon",
+  "prompt_version": "v1",
+  "spec": {
+    "title": "The Curious Case of Neural Text Degeneration",
+    "one_line_mechanism": "Truncating the unreliable tail of a next-token distribution via dynamic Nucleus (top-p) sampling avoids both repetition loops and incoherent tail sampling, simplified here to a 64-token synthetic Zipfian vocabulary with oscillating flat/peaked contexts and a repetition logit feedback loop instead of a 762M-parameter GPT-2 model.",
+    "gate": {
+      "simulatable": true,
+      "toy_plan": "Dynamic top-p Zipf token sampling",
+      "reason": "The paper's core decoding mechanisms\u2014Nucleus (top-p) truncation, top-k truncation, temperature softmax scaling, dynamic flat-vs-peaked candidate pools, and repetition feedback loops\u2014are purely distributional operations that run faithfully and instantaneously on a small synthetic Zipfian vocabulary in a 2D Canvas.",
+      "closest_toy_mechanism": "A 64-token synthetic autoregressive sampler with context-varying Zipfian sharpness and repetition logit reinforcement comparing Nucleus (top-p), top-k, temperature, pure, and greedy decoding."
+    },
+    "state_variables": [
+      {
+        "name": "step",
+        "meaning": "Current autoregressive generation timestep i."
+      },
+      {
+        "name": "base_probs",
+        "meaning": "Un-truncated model next-token probability distribution P(x | x_{1:i-1}) over the 64-token synthetic vocabulary."
+      },
+      {
+        "name": "nucleus_size",
+        "meaning": "Number of candidate tokens |V^(p)| retained in the active truncated sampling pool at the current timestep."
+      },
+      {
+        "name": "recent_tokens",
+        "meaning": "Sliding window of the last 4 generated token IDs used to apply repetition feedback and measure repetition."
+      },
+      {
+        "name": "cumulative_nll",
+        "meaning": "Running sum of negative log-likelihoods -log P_base(x_i) of sampled tokens used to compute perplexity."
+      }
+    ],
+    "parameters": [
+      {
+        "name": "top_p",
+        "symbol": "p",
+        "default": 0.9,
+        "min": 0.05,
+        "max": 1.0,
+        "step": 0.05,
+        "meaning": "Cumulative probability mass threshold for Nucleus Sampling; small values mimic greedy decoding while 1.0 disables top-p truncation.",
+        "paper_ref": "p.4, \u00a73.1 / Eq.2"
+      },
+      {
+        "name": "temperature",
+        "symbol": "t",
+        "default": 1.0,
+        "min": 0.1,
+        "max": 1.5,
+        "step": 0.05,
+        "meaning": "Softmax temperature dividing logits before sampling; t < 1 sharpens the distribution toward high-probability tokens.",
+        "paper_ref": "p.6, \u00a73.3 / Eq.4"
+      },
+      {
+        "name": "top_k",
+        "symbol": "k",
+        "default": 64.0,
+        "min": 1.0,
+        "max": 64.0,
+        "step": 1.0,
+        "meaning": "Maximum number of highest-probability tokens retained by fixed top-k truncation (64 equals full vocabulary).",
+        "paper_ref": "p.5, \u00a73.2"
+      },
+      {
+        "name": "zipf_exponent",
+        "symbol": "s",
+        "default": 1.1,
+        "min": 0.5,
+        "max": 2.0,
+        "step": 0.1,
+        "meaning": "Base Zipfian rank-frequency decay exponent controlling tail heaviness around which flat and peaked contexts oscillate.",
+        "paper_ref": "p.7, \u00a75.1"
+      },
+      {
+        "name": "repetition_boost",
+        "symbol": "gamma",
+        "default": 0.8,
+        "min": 0.0,
+        "max": 2.0,
+        "step": 0.1,
+        "meaning": "Positive logit reinforcement added to recently generated tokens, modeling the autoregressive repetition feedback loop.",
+        "paper_ref": "p.5, Fig.4"
+      }
+    ],
+    "update_rules": [
+      {
+        "description": "Construct context-varying synthetic Zipfian logits with positive repetition feedback and compute base and temperature-scaled softmax distributions.",
+        "pseudo_code": "s_i = zipf_exponent * (1 + 0.4 * sin(0.3 * step)); for r in 1..64: u[r] = -s_i * ln(r) + repetition_boost * count_in_recent(r); P_base = softmax(u); P_t = softmax(u / temperature)",
+        "paper_ref": "p.6, \u00a73.3 / Eq.4"
+      },
+      {
+        "description": "Sort tokens by descending probability, apply fixed top-k cap, then select the smallest Nucleus prefix V^(p) whose cumulative probability reaches top_p.",
+        "pseudo_code": "sorted_idx = argsort_desc(P_t)[:top_k]; cum = 0; V_p = []; for idx in sorted_idx: V_p.push(idx); cum += P_t[idx]; if cum >= top_p: break; nucleus_size = len(V_p)",
+        "paper_ref": "p.4, \u00a73.1 / Eq.2"
+      },
+      {
+        "description": "Renormalize probabilities over the truncated candidate set V^(p) and sample the next token x_i.",
+        "pseudo_code": "p_prime = sum(P_t[idx] for idx in V_p); P_prime[idx] = P_t[idx] / p_prime if idx in V_p else 0; x_i = sample_categorical(P_prime)",
+        "paper_ref": "p.5, \u00a73.1 / Eq.3"
+      },
+      {
+        "description": "Update running negative log-likelihood, perplexity, repetition rate over the recent 4-token window, and mean nucleus size.",
+        "pseudo_code": "is_rep = (x_i in recent_tokens); rep_count += is_rep; recent_tokens = push_window(recent_tokens, x_i, 4); cumulative_nll += -ln(max(P_base[x_i], 1e-12)); perplexity = exp(cumulative_nll / step); repetition_rate = rep_count / step",
+        "paper_ref": "p.6, \u00a74.2"
+      }
+    ],
+    "metrics": [
+      {
+        "name": "perplexity",
+        "meaning": "Running perplexity exp(mean NLL) of generated tokens evaluated under the un-truncated base model distribution."
+      },
+      {
+        "name": "repetition_rate",
+        "meaning": "Cumulative fraction of generated tokens that repeat a token already present in the recent 4-token context window."
+      },
+      {
+        "name": "mean_nucleus_size",
+        "meaning": "Running average number of tokens |V^(p)| included in the active sampling pool across generation steps."
+      }
+    ],
+    "claims": [
+      {
+        "id": "C1",
+        "statement": "Over-truncating to near-greedy decoding (top_p = 0.05) triggers the repetition positive feedback loop and produces high repetition (> 0.6).",
+        "paper_ref": "p.9, \u00a75.3 / Fig.9",
+        "test": {
+          "param_overrides": {
+            "top_p": 0.05
+          },
+          "steps": 200,
+          "metric": "repetition_rate",
+          "check": {
+            "op": "gt",
+            "value": 0.6
+          }
+        }
+      },
+      {
+        "id": "C2",
+        "statement": "Low-temperature sampling (t = 0.2) heavily skews probability mass toward top tokens, collapsing generated perplexity below 5.0.",
+        "paper_ref": "p.6, \u00a73.3 / Eq.4",
+        "test": {
+          "param_overrides": {
+            "temperature": 0.2,
+            "top_p": 1.0,
+            "top_k": 64.0
+          },
+          "steps": 200,
+          "metric": "perplexity",
+          "check": {
+            "op": "lt",
+            "value": 5.0
+          }
+        }
+      },
+      {
+        "id": "C3",
+        "statement": "Nucleus sampling at p = 0.9 dynamically truncates the unreliable tail so that the average candidate pool stays compact (between 2 and 45 tokens out of 64).",
+        "paper_ref": "p.5, \u00a73.1 / Fig.5",
+        "test": {
+          "param_overrides": {
+            "top_p": 0.9,
+            "temperature": 1.0,
+            "top_k": 64.0
+          },
+          "steps": 200,
+          "metric": "mean_nucleus_size",
+          "check": {
+            "op": "between",
+            "value": [
+              2.0,
+              45.0
+            ]
+          }
+        }
+      },
+      {
+        "id": "C4",
+        "statement": "Pure sampling without truncation (top_p = 1.0, t = 1.0, top_k = 64) draws from the long tail and produces substantially higher perplexity (> 8.0) than low-temperature or greedy decoding.",
+        "paper_ref": "p.7, \u00a74.2 / Table 1",
+        "test": {
+          "param_overrides": {
+            "top_p": 1.0,
+            "temperature": 1.0,
+            "top_k": 64.0,
+            "repetition_boost": 0.0
+          },
+          "steps": 300,
+          "metric": "perplexity",
+          "check": {
+            "op": "gt",
+            "value": 8.0
+          }
+        }
+      }
+    ]
+  },
+  "code": "function createSim(params, rand) { const p = params || {}; const top_p = Math.max(0.01, Math.min(1.0, Number(p.top_p ?? 0.9))); const temperature = Math.max(0.05, Number(p.temperature ?? 1.0)); const top_k = Math.max(1, Math.min(64, Math.round(Number(p.top_k ?? 64.0)))); const zipf_exponent = Math.max(0.1, Number(p.zipf_exponent ?? 1.1)); const repetition_boost = Math.max(0.0, Number(p.repetition_boost ?? 0.8)); const V = 64; const MAX_HIST = 180; const MAX_STREAM = 28; const lnRanks = new Float64Array(V); for (let i = 0; i < V; i++) lnRanks[i] = Math.log(i + 1); const counts = new Float64Array(V); const logits = new Float64Array(V); const pBase = new Float64Array(V); const pTemp = new Float64Array(V); const sortedIdx = new Array(V); let step = 0; let recent_tokens = []; let cumulative_nll = 0; let cumulative_nucleus = 0; let rep_count = 0; let perplexity = 1.0; let repetition_rate = 0.0; let mean_nucleus_size = 0.0; let nucleus_size = 1; let s_i = zipf_exponent; let last_sampled = -1; let last_is_rep = 0; let sorted_probs = new Array(V).fill(0); let sorted_ids = new Array(V).fill(0); const history_nucleus = []; const history_ppl = []; const history_rep = []; const stream_ids = []; const stream_rep = []; function computeDist(st) { const si = zipf_exponent * (1 + 0.4 * Math.sin(0.3 * st)); counts.fill(0); for (let i = 0; i < recent_tokens.length; i++) counts[recent_tokens[i]] += 1; let maxU = -Infinity; let maxUt = -Infinity; for (let i = 0; i < V; i++) { const u = -si * lnRanks[i] + repetition_boost * counts[i]; logits[i] = u; if (u > maxU) maxU = u; const ut = u / temperature; if (ut > maxUt) maxUt = ut; } let sumB = 0; let sumT = 0; for (let i = 0; i < V; i++) { const eb = Math.exp(logits[i] - maxU); pBase[i] = eb; sumB += eb; const et = Math.exp(logits[i] / temperature - maxUt); pTemp[i] = et; sumT += et; sortedIdx[i] = i; } for (let i = 0; i < V; i++) { pBase[i] /= sumB; pTemp[i] /= sumT; } sortedIdx.sort(function(a, b) { const d = pTemp[b] - pTemp[a]; return d !== 0 ? d : a - b; }); let cum = 0; let nSize = 0; for (let j = 0; j < top_k; j++) { cum += pTemp[sortedIdx[j]]; nSize = j + 1; if (cum >= top_p) break; } return { si: si, nSize: nSize, mass: cum }; } function syncSnapshot(d) { s_i = d.si; nucleus_size = d.nSize; for (let j = 0; j < V; j++) { const idx = sortedIdx[j]; sorted_ids[j] = idx; sorted_probs[j] = pTemp[idx]; } } const initD = computeDist(0); syncSnapshot(initD); mean_nucleus_size = initD.nSize; return { step: function() { step += 1; const d = computeDist(step); const r = rand() * d.mass; let acc = 0; let sampled = sortedIdx[d.nSize - 1]; for (let j = 0; j < d.nSize; j++) { const idx = sortedIdx[j]; acc += pTemp[idx]; if (r <= acc) { sampled = idx; break; } } let isRep = 0; for (let i = 0; i < recent_tokens.length; i++) { if (recent_tokens[i] === sampled) { isRep = 1; break; } } rep_count += isRep; recent_tokens.push(sampled); if (recent_tokens.length > 4) recent_tokens.shift(); cumulative_nll += -Math.log(Math.max(pBase[sampled], 1e-12)); cumulative_nucleus += d.nSize; perplexity = Math.exp(cumulative_nll / step); repetition_rate = rep_count / step; mean_nucleus_size = cumulative_nucleus / step; last_sampled = sampled; last_is_rep = isRep; syncSnapshot(d); history_nucleus.push(d.nSize); history_ppl.push(perplexity); history_rep.push(repetition_rate); if (history_nucleus.length > MAX_HIST) { history_nucleus.shift(); history_ppl.shift(); history_rep.shift(); } stream_ids.push(sampled); stream_rep.push(isRep); if (stream_ids.length > MAX_STREAM) { stream_ids.shift(); stream_rep.shift(); } }, getMetrics: function() { return { perplexity: perplexity, repetition_rate: repetition_rate, mean_nucleus_size: mean_nucleus_size }; }, getState: function() { return { step: step, top_p: top_p, temperature: temperature, top_k: top_k, zipf_exponent: zipf_exponent, repetition_boost: repetition_boost, s_i: s_i, nucleus_size: nucleus_size, perplexity: perplexity, repetition_rate: repetition_rate, mean_nucleus_size: mean_nucleus_size, last_sampled: last_sampled, last_is_rep: last_is_rep, sorted_probs: sorted_probs.slice(), sorted_ids: sorted_ids.slice(), recent_tokens: recent_tokens.slice(), history_nucleus: history_nucleus.slice(), history_ppl: history_ppl.slice(), history_rep: history_rep.slice(), stream_ids: stream_ids.slice(), stream_rep: stream_rep.slice() }; } }; } function render(ctx, width, height, state) { ctx.fillStyle = '#070b12'; ctx.fillRect(0, 0, width, height); if (!state || width < 40 || height < 40) return; const pad = 16; const hudH = 60; ctx.fillStyle = 'rgba(15, 23, 42, 0.9)'; ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1; ctx.fillRect(pad, 10, width - pad * 2, hudH); ctx.strokeRect(pad, 10, width - pad * 2, hudH); ctx.font = 'bold 13px monospace'; ctx.fillStyle = '#e2e8f0'; const regime = state.s_i < state.zipf_exponent * 0.95 ? 'FLAT CONTEXT' : (state.s_i > state.zipf_exponent * 1.05 ? 'PEAKED CONTEXT' : 'NEUTRAL CONTEXT'); ctx.fillText('NUCLEUS (TOP-P) SAMPLING  |  STEP ' + state.step + '  |  s_i=' + state.s_i.toFixed(2) + ' (' + regime + ')', pad + 12, 30); ctx.font = '12px monospace'; ctx.fillStyle = '#f59e0b'; ctx.fillText('PPL: ' + state.perplexity.toFixed(2), pad + 12, 52); ctx.fillStyle = '#f472b6'; ctx.fillText('REP: ' + (state.repetition_rate * 100).toFixed(1) + '%', pad + 125, 52); ctx.fillStyle = '#38bdf8'; ctx.fillText('MEAN |V^(p)|: ' + state.mean_nucleus_size.toFixed(1) + '  (NOW: ' + state.nucleus_size + '/64)', pad + 245, 52); ctx.fillStyle = '#94a3b8'; const paramTxt = 'p=' + state.top_p.toFixed(2) + ' t=' + state.temperature.toFixed(2) + ' k=' + state.top_k + ' g=' + state.repetition_boost.toFixed(1); ctx.fillText(paramTxt, Math.max(pad + 470, width - pad - 235), 52); const topY = hudH + 34; const topH = Math.max(80, Math.floor((height - topY - 40) * 0.50)); const chartX = 48; const chartW = Math.max(100, width - 96); ctx.fillStyle = '#0c1320'; ctx.fillRect(chartX, topY, chartW, topH); ctx.strokeStyle = '#1e293b'; ctx.strokeRect(chartX, topY, chartW, topH); ctx.font = '11px monospace'; ctx.fillStyle = '#94a3b8'; ctx.fillText('Sorted Next-Token Distribution P_t(x) & Cumulative Mass (64-Token Zipf Vocab)', chartX, topY - 7); const probs = state.sorted_probs || []; const ids = state.sorted_ids || []; const maxP = Math.max(0.2, probs[0] || 0.25); const barW = chartW / 64; for (let g = 1; g <= 3; g++) { const gy = topY + topH - (topH * g) / 4; ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)'; ctx.beginPath(); ctx.moveTo(chartX, gy); ctx.lineTo(chartX + chartW, gy); ctx.stroke(); } let cum = 0; ctx.beginPath(); for (let j = 0; j < 64; j++) { const pr = probs[j] || 0; const bh = Math.min(topH, (pr / maxP) * (topH - 8)); const bx = chartX + j * barW; const by = topY + topH - bh; const isSampled = ids[j] === state.last_sampled && state.step > 0; if (isSampled) { ctx.fillStyle = state.last_is_rep ? '#f472b6' : '#22c55e'; } else if (j < state.nucleus_size) { ctx.fillStyle = '#38bdf8'; } else { ctx.fillStyle = '#334155'; } ctx.fillRect(bx + 0.5, by, Math.max(1, barW - 1), bh); cum += pr; const cy = topY + topH - Math.min(1, cum) * (topH - 8) - 4; const cx = bx + barW * 0.5; if (j === 0) ctx.moveTo(cx, cy); else ctx.lineTo(cx, cy); } ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1.8; ctx.stroke(); const pLineY = topY + topH - Math.min(1, state.top_p) * (topH - 8) - 4; ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(chartX, pLineY); ctx.lineTo(chartX + chartW, pLineY); ctx.stroke(); const cutX = chartX + state.nucleus_size * barW; ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cutX, topY); ctx.lineTo(cutX, topY + topH); ctx.stroke(); ctx.restore(); ctx.fillStyle = '#f59e0b'; ctx.font = '10px monospace'; ctx.fillText('p=' + state.top_p.toFixed(2), chartX + chartW + 4, pLineY + 3); ctx.fillText('V^(p)=' + state.nucleus_size, Math.min(chartX + chartW - 56, cutX + 4), topY + 13); ctx.fillStyle = '#94a3b8'; ctx.fillText(maxP.toFixed(2), 6, topY + 10); ctx.fillText('0.00', 6, topY + topH); ctx.fillText('100%', chartX + chartW + 4, topY + 10); const botY = topY + topH + 34; const botH = Math.max(60, height - botY - 16); const leftW = Math.floor(chartW * 0.58); const rightX = chartX + leftW + 24; const rightW = Math.max(80, chartW - leftW - 24); ctx.fillStyle = '#0c1320'; ctx.fillRect(chartX, botY, leftW, botH); ctx.strokeStyle = '#1e293b'; ctx.strokeRect(chartX, botY, leftW, botH); ctx.font = '11px monospace'; ctx.fillStyle = '#94a3b8'; ctx.fillText('Trajectories (Last 180 Steps)', chartX, botY - 7); const hNuc = state.history_nucleus || []; const hPpl = state.history_ppl || []; const hRep = state.history_rep || []; const nPts = hNuc.length; if (nPts > 1) { let maxPpl = 10; for (let i = 0; i < nPts; i++) if (hPpl[i] > maxPpl) maxPpl = hPpl[i]; function drawSeries(arr, maxVal, color) { ctx.beginPath(); for (let i = 0; i < nPts; i++) { const sx = chartX + (i / (nPts - 1)) * leftW; const sy = botY + botH - Math.min(1, arr[i] / maxVal) * (botH - 16) - 6; if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy); } ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.stroke(); } drawSeries(hNuc, 64, '#38bdf8'); drawSeries(hPpl, maxPpl, '#f59e0b'); drawSeries(hRep, 1.0, '#f472b6'); ctx.font = '10px monospace'; ctx.fillStyle = '#38bdf8'; ctx.fillText('|V^(p)|/64', chartX + 8, botY + 14); ctx.fillStyle = '#f59e0b'; ctx.fillText('PPL (max ' + maxPpl.toFixed(0) + ')', chartX + 82, botY + 14); ctx.fillStyle = '#f472b6'; ctx.fillText('Rep Rate', chartX + 188, botY + 14); } ctx.fillStyle = '#0c1320'; ctx.fillRect(rightX, botY, rightW, botH); ctx.strokeStyle = '#1e293b'; ctx.strokeRect(rightX, botY, rightW, botH); ctx.font = '11px monospace'; ctx.fillStyle = '#94a3b8'; ctx.fillText('Recent Token Stream (Green=Novel, Pink=Repeat)', rightX, botY - 7); const sIds = state.stream_ids || []; const sRep = state.stream_rep || []; const cols = Math.max(4, Math.floor((rightW - 16) / 38)); const chipW = Math.floor((rightW - 16) / cols) - 4; const chipH = 22; for (let i = 0; i < sIds.length; i++) { const col = i % cols; const row = Math.floor(i / cols); const cx = rightX + 8 + col * (chipW + 4); const cy = botY + 10 + row * (chipH + 6); if (cy + chipH > botY + botH - 4) break; const inWin = i >= sIds.length - 4; ctx.fillStyle = sRep[i] ? 'rgba(244, 114, 182, 0.25)' : 'rgba(34, 197, 94, 0.22)'; ctx.strokeStyle = inWin ? '#38bdf8' : (sRep[i] ? '#f472b6' : '#22c55e'); ctx.lineWidth = inWin ? 1.8 : 1; ctx.fillRect(cx, cy, chipW, chipH); ctx.strokeRect(cx, cy, chipW, chipH); ctx.fillStyle = '#e2e8f0'; ctx.font = '10px monospace'; ctx.fillText('t' + sIds[i], cx + 5, cy + 14); } }",
+  "verification": [
+    {
+      "claim_id": "C1",
+      "statement": "Over-truncating to near-greedy decoding (top_p = 0.05) triggers the repetition positive feedback loop and produces high repetition (> 0.6).",
+      "paper_ref": "p.9, \u00a75.3 / Fig.9",
+      "metric": "repetition_rate",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0.0085,
+      "measured": "final repetition_rate = 0.995",
+      "expected": "> 0.6",
+      "summary": "final repetition_rate 0.995 > 0.6"
+    },
+    {
+      "claim_id": "C2",
+      "statement": "Low-temperature sampling (t = 0.2) heavily skews probability mass toward top tokens, collapsing generated perplexity below 5.0.",
+      "paper_ref": "p.6, \u00a73.3 / Eq.4",
+      "metric": "perplexity",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0.005,
+      "measured": "final perplexity = 1.1632",
+      "expected": "< 5",
+      "summary": "final perplexity 1.1632 < 5"
+    },
+    {
+      "claim_id": "C3",
+      "statement": "Nucleus sampling at p = 0.9 dynamically truncates the unreliable tail so that the average candidate pool stays compact (between 2 and 45 tokens out of 64).",
+      "paper_ref": "p.5, \u00a73.1 / Fig.5",
+      "metric": "mean_nucleus_size",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0.0035,
+      "measured": "final mean_nucleus_size = 12.765",
+      "expected": "in [2, 45]",
+      "summary": "final mean_nucleus_size 12.765 \u2208 [2, 45]"
+    },
+    {
+      "claim_id": "C4",
+      "statement": "Pure sampling without truncation (top_p = 1.0, t = 1.0, top_k = 64) draws from the long tail and produces substantially higher perplexity (> 8.0) than low-temperature or greedy decoding.",
+      "paper_ref": "p.7, \u00a74.2 / Table 1",
+      "metric": "perplexity",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0.003,
+      "measured": "final perplexity = 21.1667",
+      "expected": "> 8",
+      "summary": "final perplexity 21.1667 > 8"
+    }
+  ],
+  "repair_log": [],
+  "trace": [
+    {
+      "nodeId": "paper_in",
+      "updates": {
+        "state": "done",
+        "caption": "arxiv-1904.09751",
+        "input": {
+          "arxiv_url": "https://arxiv.org/abs/1904.09751"
+        },
+        "output": {
+          "paper_key": "arxiv-1904.09751",
+          "cached": false
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "extract_spec",
+      "updates": {
+        "state": "done",
+        "caption": "neon \u00b7 70.0 s \u00b7 $0.20 \u00b7 5p, 4c",
+        "input": {
+          "arxiv_url": "https://arxiv.org/abs/1904.09751"
+        },
+        "output": {
+          "title": "The Curious Case of Neural Text Degeneration",
+          "one_line_mechanism": "Truncating the unreliable tail of a next-token distribution via dynamic Nucleus (top-p) sampling avoids both repetition loops and incoherent tail sampling, simplified here to a 64-token synthetic Zipfian vocabulary with oscillating flat/peaked contexts and a repetition logit feedback loop instead of a 762M-parameter GPT-2 model.",
+          "gate": {
+            "simulatable": true,
+            "toy_plan": "Dynamic top-p Zipf token sampling",
+            "reason": "The paper's core decoding mechanisms\u2014Nucleus (top-p) truncation, top-k truncation, temperature softmax scaling, dynamic flat-vs-peaked candidate pools, and repetition feedback loops\u2014are purely distributional operations that run faithfully and instantaneously on a small synthetic Zipfian vocabulary in a 2D Canvas.",
+            "closest_toy_mechanism": "A 64-token synthetic autoregressive sampler with context-varying Zipfian sharpness and repetition logit reinforcement comparing Nucleus (top-p), top-k, temperature, pure, and greedy decoding."
+          },
+          "state_variables": [
+            {
+              "name": "step",
+              "meaning": "Current autoregressive generation timestep i."
+            },
+            {
+              "name": "base_probs",
+              "meaning": "Un-truncated model next-token probability distribution P(x | x_{1:i-1}) over the 64-token synthetic vocabulary."
+            },
+            {
+              "name": "nucleus_size",
+              "meaning": "Number of candidate tokens |V^(p)| retained in the active truncated sampling pool at the current timestep."
+            },
+            {
+              "name": "recent_tokens",
+              "meaning": "Sliding window of the last 4 generated token IDs used to apply repetition feedback and measure repetition."
+            },
+            {
+              "name": "cumulative_nll",
+              "meaning": "Running sum of negative log-likelihoods -log P_base(x_i) of sampled tokens used to compute perplexity."
+            }
+          ],
+          "parameters": [
+            {
+              "name": "top_p",
+              "symbol": "p",
+              "default": 0.9,
+              "min": 0.05,
+              "max": 1,
+              "step": 0.05,
+              "meaning": "Cumulative probability mass threshold for Nucleus Sampling; small values mimic greedy decoding while 1.0 disables top-p truncation.",
+              "paper_ref": "p.4, \u00a73.1 / Eq.2"
+            },
+            {
+              "name": "temperature",
+              "symbol": "t",
+              "default": 1,
+              "min": 0.1,
+              "max": 1.5,
+              "step": 0.05,
+              "meaning": "Softmax temperature dividing logits before sampling; t < 1 sharpens the distribution toward high-probability tokens.",
+              "paper_ref": "p.6, \u00a73.3 / Eq.4"
+            },
+            {
+              "name": "top_k",
+              "symbol": "k",
+              "default": 64,
+              "min": 1,
+              "max": 64,
+              "step": 1,
+              "meaning": "Maximum number of highest-probability tokens retained by fixed top-k truncation (64 equals full vocabulary).",
+              "paper_ref": "p.5, \u00a73.2"
+            },
+            {
+              "name": "zipf_exponent",
+              "symbol": "s",
+              "default": 1.1,
+              "min": 0.5,
+              "max": 2,
+              "step": 0.1,
+              "meaning": "Base Zipfian rank-frequency decay exponent controlling tail heaviness around which flat and peaked contexts oscillate.",
+              "paper_ref": "p.7, \u00a75.1"
+            },
+            {
+              "name": "repetition_boost",
+              "symbol": "gamma",
+              "default": 0.8,
+              "min": 0,
+              "max": 2,
+              "step": 0.1,
+              "meaning": "Positive logit reinforcement added to recently generated tokens, modeling the autoregressive repetition feedback loop.",
+              "paper_ref": "p.5, Fig.4"
+            }
+          ],
+          "update_rules": [
+            {
+              "description": "Construct context-varying synthetic Zipfian logits with positive repetition feedback and compute base and temperature-scaled softmax distributions.",
+              "pseudo_code": "s_i = zipf_exponent * (1 + 0.4 * sin(0.3 * step)); for r in 1..64: u[r] = -s_i * ln(r) + repetition_boost * count_in_recent(r); P_base = softmax(u); P_t = softmax(u / temperature)",
+              "paper_ref": "p.6, \u00a73.3 / Eq.4"
+            },
+            {
+              "description": "Sort tokens by descending probability, apply fixed top-k cap, then select the smallest Nucleus prefix V^(p) whose cumulative probability reaches top_p.",
+              "pseudo_code": "sorted_idx = argsort_desc(P_t)[:top_k]; cum = 0; V_p = []; for idx in sorted_idx: V_p.push(idx); cum += P_t[idx]; if cum >= top_p: break; nucleus_size = len(V_p)",
+              "paper_ref": "p.4, \u00a73.1 / Eq.2"
+            },
+            {
+              "description": "Renormalize probabilities over the truncated candidate set V^(p) and sample the next token x_i.",
+              "pseudo_code": "p_prime = sum(P_t[idx] for idx in V_p); P_prime[idx] = P_t[idx] / p_prime if idx in V_p else 0; x_i = sample_categorical(P_prime)",
+              "paper_ref": "p.5, \u00a73.1 / Eq.3"
+            },
+            {
+              "description": "Update running negative log-likelihood, perplexity, repetition rate over the recent 4-token window, and mean nucleus size.",
+              "pseudo_code": "is_rep = (x_i in recent_tokens); rep_count += is_rep; recent_tokens = push_window(recent_tokens, x_i, 4); cumulative_nll += -ln(max(P_base[x_i], 1e-12)); perplexity = exp(cumulative_nll / step); repetition_rate = rep_count / step",
+              "paper_ref": "p.6, \u00a74.2"
+            }
+          ],
+          "metrics": [
+            {
+              "name": "perplexity",
+              "meaning": "Running perplexity exp(mean NLL) of generated tokens evaluated under the un-truncated base model distribution."
+            },
+            {
+              "name": "repetition_rate",
+              "meaning": "Cumulative fraction of generated tokens that repeat a token already present in the recent 4-token context window."
+            },
+            {
+              "name": "mean_nucleus_size",
+              "meaning": "Running average number of tokens |V^(p)| included in the active sampling pool across generation steps."
+            }
+          ],
+          "claims": [
+            {
+              "id": "C1",
+              "statement": "Over-truncating to near-greedy decoding (top_p = 0.05) triggers the repetition positive feedback loop and produces high repetition (> 0.6).",
+              "paper_ref": "p.9, \u00a75.3 / Fig.9",
+              "test": {
+                "param_overrides": {
+                  "top_p": 0.05
+                },
+                "steps": 200,
+                "metric": "repetition_rate",
+                "check": {
+                  "op": "gt",
+                  "value": 0.6
+                }
+              }
+            },
+            {
+              "id": "C2",
+              "statement": "Low-temperature sampling (t = 0.2) heavily skews probability mass toward top tokens, collapsing generated perplexity below 5.0.",
+              "paper_ref": "p.6, \u00a73.3 / Eq.4",
+              "test": {
+                "param_overrides": {
+                  "temperature": 0.2,
+                  "top_p": 1,
+                  "top_k": 64
+                },
+                "steps": 200,
+                "metric": "perplexity",
+                "check": {
+                  "op": "lt",
+                  "value": 5
+                }
+              }
+            },
+            {
+              "id": "C3",
+              "statement": "Nucleus sampling at p = 0.9 dynamically truncates the unreliable tail so that the average candidate pool stays compact (between 2 and 45 tokens out of 64).",
+              "paper_ref": "p.5, \u00a73.1 / Fig.5",
+              "test": {
+                "param_overrides": {
+                  "top_p": 0.9,
+                  "temperature": 1,
+                  "top_k": 64
+                },
+                "steps": 200,
+                "metric": "mean_nucleus_size",
+                "check": {
+                  "op": "between",
+                  "value": [
+                    2,
+                    45
+                  ]
+                }
+              }
+            },
+            {
+              "id": "C4",
+              "statement": "Pure sampling without truncation (top_p = 1.0, t = 1.0, top_k = 64) draws from the long tail and produces substantially higher perplexity (> 8.0) than low-temperature or greedy decoding.",
+              "paper_ref": "p.7, \u00a74.2 / Table 1",
+              "test": {
+                "param_overrides": {
+                  "top_p": 1,
+                  "temperature": 1,
+                  "top_k": 64,
+                  "repetition_boost": 0
+                },
+                "steps": 300,
+                "metric": "perplexity",
+                "check": {
+                  "op": "gt",
+                  "value": 8
+                }
+              }
+            }
+          ]
+        },
+        "meta": {
+          "stage": "extract_spec",
+          "model": "gemini-4-neon",
+          "fell_back": false,
+          "ms": 70017,
+          "fallback_from": null,
+          "input_tokens": 25384,
+          "output_tokens": 2685,
+          "thought_tokens": 5741,
+          "cost_usd": 0.202542,
+          "sig": "b918a84c83429d4dabed874ae6f064ef0004d9d9b3ae77daa1e0af210b2e4c4b"
+        }
+      }
+    },
+    {
+      "nodeId": "gate",
+      "updates": {
+        "state": "done",
+        "caption": "toy plan: Dynamic top-p Zipf token sampling",
+        "input": {
+          "title": "The Curious Case of Neural Text Degeneration",
+          "one_line_mechanism": "Truncating the unreliable tail of a next-token distribution via dynamic Nucleus (top-p) sampling avoids both repetition loops and incoherent tail sampling, simplified here to a 64-token synthetic Zipfian vocabulary with oscillating flat/peaked contexts and a repetition logit feedback loop instead of a 762M-parameter GPT-2 model."
+        },
+        "output": {
+          "simulatable": true,
+          "toy_plan": "Dynamic top-p Zipf token sampling",
+          "reason": "The paper's core decoding mechanisms\u2014Nucleus (top-p) truncation, top-k truncation, temperature softmax scaling, dynamic flat-vs-peaked candidate pools, and repetition feedback loops\u2014are purely distributional operations that run faithfully and instantaneously on a small synthetic Zipfian vocabulary in a 2D Canvas.",
+          "closest_toy_mechanism": "A 64-token synthetic autoregressive sampler with context-varying Zipfian sharpness and repetition logit reinforcement comparing Nucleus (top-p), top-k, temperature, pure, and greedy decoding."
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "not_simulatable",
+      "updates": {
+        "state": "skipped",
+        "caption": "skipped (simulatable)",
+        "input": {
+          "simulatable": true,
+          "toy_plan": "Dynamic top-p Zipf token sampling",
+          "reason": "The paper's core decoding mechanisms\u2014Nucleus (top-p) truncation, top-k truncation, temperature softmax scaling, dynamic flat-vs-peaked candidate pools, and repetition feedback loops\u2014are purely distributional operations that run faithfully and instantaneously on a small synthetic Zipfian vocabulary in a 2D Canvas.",
+          "closest_toy_mechanism": "A 64-token synthetic autoregressive sampler with context-varying Zipfian sharpness and repetition logit reinforcement comparing Nucleus (top-p), top-k, temperature, pure, and greedy decoding."
+        },
+        "output": null,
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "write_code",
+      "updates": {
+        "state": "done",
+        "caption": "neon \u00b7 68.8 s \u00b7 $0.16 \u00b7 1 lines",
+        "input": {
+          "title": "The Curious Case of Neural Text Degeneration",
+          "one_line_mechanism": "Truncating the unreliable tail of a next-token distribution via dynamic Nucleus (top-p) sampling avoids both repetition loops and incoherent tail sampling, simplified here to a 64-token synthetic Zipfian vocabulary with oscillating flat/peaked contexts and a repetition logit feedback loop instead of a 762M-parameter GPT-2 model.",
+          "gate": {
+            "simulatable": true,
+            "toy_plan": "Dynamic top-p Zipf token sampling",
+            "reason": "The paper's core decoding mechanisms\u2014Nucleus (top-p) truncation, top-k truncation, temperature softmax scaling, dynamic flat-vs-peaked candidate pools, and repetition feedback loops\u2014are purely distributional operations that run faithfully and instantaneously on a small synthetic Zipfian vocabulary in a 2D Canvas.",
+            "closest_toy_mechanism": "A 64-token synthetic autoregressive sampler with context-varying Zipfian sharpness and repetition logit reinforcement comparing Nucleus (top-p), top-k, temperature, pure, and greedy decoding."
+          },
+          "state_variables": [
+            {
+              "name": "step",
+              "meaning": "Current autoregressive generation timestep i."
+            },
+            {
+              "name": "base_probs",
+              "meaning": "Un-truncated model next-token probability distribution P(x | x_{1:i-1}) over the 64-token synthetic vocabulary."
+            },
+            {
+              "name": "nucleus_size",
+              "meaning": "Number of candidate tokens |V^(p)| retained in the active truncated sampling pool at the current timestep."
+            },
+            {
+              "name": "recent_tokens",
+              "meaning": "Sliding window of the last 4 generated token IDs used to apply repetition feedback and measure repetition."
+            },
+            {
+              "name": "cumulative_nll",
+              "meaning": "Running sum of negative log-likelihoods -log P_base(x_i) of sampled tokens used to compute perplexity."
+            }
+          ],
+          "parameters": [
+            {
+              "name": "top_p",
+              "symbol": "p",
+              "default": 0.9,
+              "min": 0.05,
+              "max": 1,
+              "step": 0.05,
+              "meaning": "Cumulative probability mass threshold for Nucleus Sampling; small values mimic greedy decoding while 1.0 disables top-p truncation.",
+              "paper_ref": "p.4, \u00a73.1 / Eq.2"
+            },
+            {
+              "name": "temperature",
+              "symbol": "t",
+              "default": 1,
+              "min": 0.1,
+              "max": 1.5,
+              "step": 0.05,
+              "meaning": "Softmax temperature dividing logits before sampling; t < 1 sharpens the distribution toward high-probability tokens.",
+              "paper_ref": "p.6, \u00a73.3 / Eq.4"
+            },
+            {
+              "name": "top_k",
+              "symbol": "k",
+              "default": 64,
+              "min": 1,
+              "max": 64,
+              "step": 1,
+              "meaning": "Maximum number of highest-probability tokens retained by fixed top-k truncation (64 equals full vocabulary).",
+              "paper_ref": "p.5, \u00a73.2"
+            },
+            {
+              "name": "zipf_exponent",
+              "symbol": "s",
+              "default": 1.1,
+              "min": 0.5,
+              "max": 2,
+              "step": 0.1,
+              "meaning": "Base Zipfian rank-frequency decay exponent controlling tail heaviness around which flat and peaked contexts oscillate.",
+              "paper_ref": "p.7, \u00a75.1"
+            },
+            {
+              "name": "repetition_boost",
+              "symbol": "gamma",
+              "default": 0.8,
+              "min": 0,
+              "max": 2,
+              "step": 0.1,
+              "meaning": "Positive logit reinforcement added to recently generated tokens, modeling the autoregressive repetition feedback loop.",
+              "paper_ref": "p.5, Fig.4"
+            }
+          ],
+          "update_rules": [
+            {
+              "description": "Construct context-varying synthetic Zipfian logits with positive repetition feedback and compute base and temperature-scaled softmax distributions.",
+              "pseudo_code": "s_i = zipf_exponent * (1 + 0.4 * sin(0.3 * step)); for r in 1..64: u[r] = -s_i * ln(r) + repetition_boost * count_in_recent(r); P_base = softmax(u); P_t = softmax(u / temperature)",
+              "paper_ref": "p.6, \u00a73.3 / Eq.4"
+            },
+            {
+              "description": "Sort tokens by descending probability, apply fixed top-k cap, then select the smallest Nucleus prefix V^(p) whose cumulative probability reaches top_p.",
+              "pseudo_code": "sorted_idx = argsort_desc(P_t)[:top_k]; cum = 0; V_p = []; for idx in sorted_idx: V_p.push(idx); cum += P_t[idx]; if cum >= top_p: break; nucleus_size = len(V_p)",
+              "paper_ref": "p.4, \u00a73.1 / Eq.2"
+            },
+            {
+              "description": "Renormalize probabilities over the truncated candidate set V^(p) and sample the next token x_i.",
+              "pseudo_code": "p_prime = sum(P_t[idx] for idx in V_p); P_prime[idx] = P_t[idx] / p_prime if idx in V_p else 0; x_i = sample_categorical(P_prime)",
+              "paper_ref": "p.5, \u00a73.1 / Eq.3"
+            },
+            {
+              "description": "Update running negative log-likelihood, perplexity, repetition rate over the recent 4-token window, and mean nucleus size.",
+              "pseudo_code": "is_rep = (x_i in recent_tokens); rep_count += is_rep; recent_tokens = push_window(recent_tokens, x_i, 4); cumulative_nll += -ln(max(P_base[x_i], 1e-12)); perplexity = exp(cumulative_nll / step); repetition_rate = rep_count / step",
+              "paper_ref": "p.6, \u00a74.2"
+            }
+          ],
+          "metrics": [
+            {
+              "name": "perplexity",
+              "meaning": "Running perplexity exp(mean NLL) of generated tokens evaluated under the un-truncated base model distribution."
+            },
+            {
+              "name": "repetition_rate",
+              "meaning": "Cumulative fraction of generated tokens that repeat a token already present in the recent 4-token context window."
+            },
+            {
+              "name": "mean_nucleus_size",
+              "meaning": "Running average number of tokens |V^(p)| included in the active sampling pool across generation steps."
+            }
+          ],
+          "claims": [
+            {
+              "id": "C1",
+              "statement": "Over-truncating to near-greedy decoding (top_p = 0.05) triggers the repetition positive feedback loop and produces high repetition (> 0.6).",
+              "paper_ref": "p.9, \u00a75.3 / Fig.9",
+              "test": {
+                "param_overrides": {
+                  "top_p": 0.05
+                },
+                "steps": 200,
+                "metric": "repetition_rate",
+                "check": {
+                  "op": "gt",
+                  "value": 0.6
+                }
+              }
+            },
+            {
+              "id": "C2",
+              "statement": "Low-temperature sampling (t = 0.2) heavily skews probability mass toward top tokens, collapsing generated perplexity below 5.0.",
+              "paper_ref": "p.6, \u00a73.3 / Eq.4",
+              "test": {
+                "param_overrides": {
+                  "temperature": 0.2,
+                  "top_p": 1,
+                  "top_k": 64
+                },
+                "steps": 200,
+                "metric": "perplexity",
+                "check": {
+                  "op": "lt",
+                  "value": 5
+                }
+              }
+            },
+            {
+              "id": "C3",
+              "statement": "Nucleus sampling at p = 0.9 dynamically truncates the unreliable tail so that the average candidate pool stays compact (between 2 and 45 tokens out of 64).",
+              "paper_ref": "p.5, \u00a73.1 / Fig.5",
+              "test": {
+                "param_overrides": {
+                  "top_p": 0.9,
+                  "temperature": 1,
+                  "top_k": 64
+                },
+                "steps": 200,
+                "metric": "mean_nucleus_size",
+                "check": {
+                  "op": "between",
+                  "value": [
+                    2,
+                    45
+                  ]
+                }
+              }
+            },
+            {
+              "id": "C4",
+              "statement": "Pure sampling without truncation (top_p = 1.0, t = 1.0, top_k = 64) draws from the long tail and produces substantially higher perplexity (> 8.0) than low-temperature or greedy decoding.",
+              "paper_ref": "p.7, \u00a74.2 / Table 1",
+              "test": {
+                "param_overrides": {
+                  "top_p": 1,
+                  "temperature": 1,
+                  "top_k": 64,
+                  "repetition_boost": 0
+                },
+                "steps": 300,
+                "metric": "perplexity",
+                "check": {
+                  "op": "gt",
+                  "value": 8
+                }
+              }
+            }
+          ]
+        },
+        "output": "function createSim(params, rand) { const p = params || {}; const top_p = Math.max(0.01, Math.min(1.0, Number(p.top_p ?? 0.9))); const temperature = Math.max(0.05, Number(p.temperature ?? 1.0)); const top_k = Math.max(1, Math.min(64, Math.round(Number(p.top_k ?? 64.0)))); const zipf_exponent = Math.max(0.1, Number(p.zipf_exponent ?? 1.1)); const repetition_boost = Math.max(0.0, Number(p.repetition_boost ?? 0.8)); const V = 64; const MAX_HIST = 180; const MAX_STREAM = 28; const lnRanks = new Float64Array(V); for (let i = 0; i < V; i++) lnRanks[i] = Math.log(i + 1); const counts = new Float64Array(V); const logits = new Float64Array(V); const pBase = new Float64Array(V); const pTemp = new Float64Array(V); const sortedIdx = new Array(V); let step = 0; let recent_tokens = []; let cumulative_nll = 0; let cumulative_nucleus = 0; let rep_count = 0; let perplexity = 1.0; let repetition_rate = 0.0; let mean_nucleus_size = 0.0; let nucleus_size = 1; let s_i = zipf_exponent; let last_sampled = -1; let last_is_rep = 0; let sorted_probs = new Array(V).fill(0); let sorted_ids = new Array(V).fill(0); const history_nucleus = []; const history_ppl = []; const history_rep = []; const stream_ids = []; const stream_rep = []; function computeDist(st) { const si = zipf_exponent * (1 + 0.4 * Math.sin(0.3 * st)); counts.fill(0); for (let i = 0; i < recent_tokens.length; i++) counts[recent_tokens[i]] += 1; let maxU = -Infinity; let maxUt = -Infinity; for (let i = 0; i < V; i++) { const u = -si * lnRanks[i] + repetition_boost * counts[i]; logits[i] = u; if (u > maxU) maxU = u; const ut = u / temperature; if (ut > maxUt) maxUt = ut; } let sumB = 0; let sumT = 0; for (let i = 0; i < V; i++) { const eb = Math.exp(logits[i] - maxU); pBase[i] = eb; sumB += eb; const et = Math.exp(logits[i] / temperature - maxUt); pTemp[i] = et; sumT += et; sortedIdx[i] = i; } for (let i = 0; i < V; i++) { pBase[i] /= sumB; pTemp[i] /= sumT; } sortedIdx.sort(function(a, b) { const d = pTemp[b] - pTemp[a]; return d !== 0 ? d : a - b; }); let cum = 0; let nSize = 0; for (let j = 0; j < top_k; j++) { cum += pTemp[sortedIdx[j]]; nSize = j + 1; if (cum >= top_p) break; } return { si: si, nSize: nSize, mass: cum }; } function syncSnapshot(d) { s_i = d.si; nucleus_size = d.nSize; for (let j = 0; j < V; j++) { const idx = sortedIdx[j]; sorted_ids[j] = idx; sorted_probs[j] = pTemp[idx]; } } const initD = computeDist(0); syncSnapshot(initD); mean_nucleus_size = initD.nSize; return { step: function() { step += 1; const d = computeDist(step); const r = rand() * d.mass; let acc = 0; let sampled = sortedIdx[d.nSize - 1]; for (let j = 0; j < d.nSize; j++) { const idx = sortedIdx[j]; acc += pTemp[idx]; if (r <= acc) { sampled = idx; break; } } let isRep = 0; for (let i = 0; i < recent_tokens.length; i++) { if (recent_tokens[i] === sampled) { isRep = 1; break; } } rep_count += isRep; recent_tokens.push(sampled); if (recent_tokens.length > 4) recent_tokens.shift(); cumulative_nll += -Math.log(Math.max(pBase[sampled], 1e-12)); cumulative_nucleus += d.nSize; perplexity = Math.exp(cumulative_nll / step); repetition_rate = rep_count / step; mean_nucleus_size = cumulative_nucleus / step; last_sampled = sampled; last_is_rep = isRep; syncSnapshot(d); history_nucleus.push(d.nSize); history_ppl.push(perplexity); history_rep.push(repetition_rate); if (history_nucleus.length > MAX_HIST) { history_nucleus.shift(); history_ppl.shift(); history_rep.shift(); } stream_ids.push(sampled); stream_rep.push(isRep); if (stream_ids.length > MAX_STREAM) { stream_ids.shift(); stream_rep.shift(); } }, getMetrics: function() { return { perplexity: perplexity, repetition_rate: repetition_rate, mean_nucleus_size: mean_nucleus_size }; }, getState: function() { return { step: step, top_p: top_p, temperature: temperature, top_k: top_k, zipf_exponent: zipf_exponent, repetition_boost: repetition_boost, s_i: s_i, nucleus_size: nucleus_size, perplexity: perplexity, repetition_rate: repetition_rate, mean_nucleus_size: mean_nucleus_size, last_sampled: last_sampled, last_is_rep: last_is_rep, sorted_probs: sorted_probs.slice(), sorted_ids: sorted_ids.slice(), recent_tokens: recent_tokens.slice(), history_nucleus: history_nucleus.slice(), history_ppl: history_ppl.slice(), history_rep: history_rep.slice(), stream_ids: stream_ids.slice(), stream_rep: stream_rep.slice() }; } }; } function render(ctx, width, height, state) { ctx.fillStyle = '#070b12'; ctx.fillRect(0, 0, width, height); if (!state || width < 40 || height < 40) return; const pad = 16; const hudH = 60; ctx.fillStyle = 'rgba(15, 23, 42, 0.9)'; ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1; ctx.fillRect(pad, 10, width - pad * 2, hudH); ctx.strokeRect(pad, 10, width - pad * 2, hudH); ctx.font = 'bold 13px monospace'; ctx.fillStyle = '#e2e8f0'; const regime = state.s_i < state.zipf_exponent * 0.95 ? 'FLAT CONTEXT' : (state.s_i > state.zipf_exponent * 1.05 ? 'PEAKED CONTEXT' : 'NEUTRAL CONTEXT'); ctx.fillText('NUCLEUS (TOP-P) SAMPLING  |  STEP ' + state.step + '  |  s_i=' + state.s_i.toFixed(2) + ' (' + regime + ')', pad + 12, 30); ctx.font = '12px monospace'; ctx.fillStyle = '#f59e0b'; ctx.fillText('PPL: ' + state.perplexity.toFixed(2), pad + 12, 52); ctx.fillStyle = '#f472b6'; ctx.fillText('REP: ' + (state.repetition_rate * 100).toFixed(1) + '%', pad + 125, 52); ctx.fillStyle = '#38bdf8'; ctx.fillText('MEAN |V^(p)|: ' + state.mean_nucleus_size.toFixed(1) + '  (NOW: ' + state.nucleus_size + '/64)', pad + 245, 52); ctx.fillStyle = '#94a3b8'; const paramTxt = 'p=' + state.top_p.toFixed(2) + ' t=' + state.temperature.toFixed(2) + ' k=' + state.top_k + ' g=' + state.repetition_boost.toFixed(1); ctx.fillText(paramTxt, Math.max(pad + 470, width - pad - 235), 52); const topY = hudH + 34; const topH = Math.max(80, Math.floor((height - topY - 40) * 0.50)); const chartX = 48; const chartW = Math.max(100, width - 96); ctx.fillStyle = '#0c1320'; ctx.fillRect(chartX, topY, chartW, topH); ctx.strokeStyle = '#1e293b'; ctx.strokeRect(chartX, topY, chartW, topH); ctx.font = '11px monospace'; ctx.fillStyle = '#94a3b8'; ctx.fillText('Sorted Next-Token Distribution P_t(x) & Cumulative Mass (64-Token Zipf Vocab)', chartX, topY - 7); const probs = state.sorted_probs || []; const ids = state.sorted_ids || []; const maxP = Math.max(0.2, probs[0] || 0.25); const barW = chartW / 64; for (let g = 1; g <= 3; g++) { const gy = topY + topH - (topH * g) / 4; ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)'; ctx.beginPath(); ctx.moveTo(chartX, gy); ctx.lineTo(chartX + chartW, gy); ctx.stroke(); } let cum = 0; ctx.beginPath(); for (let j = 0; j < 64; j++) { const pr = probs[j] || 0; const bh = Math.min(topH, (pr / maxP) * (topH - 8)); const bx = chartX + j * barW; const by = topY + topH - bh; const isSampled = ids[j] === state.last_sampled && state.step > 0; if (isSampled) { ctx.fillStyle = state.last_is_rep ? '#f472b6' : '#22c55e'; } else if (j < state.nucleus_size) { ctx.fillStyle = '#38bdf8'; } else { ctx.fillStyle = '#334155'; } ctx.fillRect(bx + 0.5, by, Math.max(1, barW - 1), bh); cum += pr; const cy = topY + topH - Math.min(1, cum) * (topH - 8) - 4; const cx = bx + barW * 0.5; if (j === 0) ctx.moveTo(cx, cy); else ctx.lineTo(cx, cy); } ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1.8; ctx.stroke(); const pLineY = topY + topH - Math.min(1, state.top_p) * (topH - 8) - 4; ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(chartX, pLineY); ctx.lineTo(chartX + chartW, pLineY); ctx.stroke(); const cutX = chartX + state.nucleus_size * barW; ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cutX, topY); ctx.lineTo(cutX, topY + topH); ctx.stroke(); ctx.restore(); ctx.fillStyle = '#f59e0b'; ctx.font = '10px monospace'; ctx.fillText('p=' + state.top_p.toFixed(2), chartX + chartW + 4, pLineY + 3); ctx.fillText('V^(p)=' + state.nucleus_size, Math.min(chartX + chartW - 56, cutX + 4), topY + 13); ctx.fillStyle = '#94a3b8'; ctx.fillText(maxP.toFixed(2), 6, topY + 10); ctx.fillText('0.00', 6, topY + topH); ctx.fillText('100%', chartX + chartW + 4, topY + 10); const botY = topY + topH + 34; const botH = Math.max(60, height - botY - 16); const leftW = Math.floor(chartW * 0.58); const rightX = chartX + leftW + 24; const rightW = Math.max(80, chartW - leftW - 24); ctx.fillStyle = '#0c1320'; ctx.fillRect(chartX, botY, leftW, botH); ctx.strokeStyle = '#1e293b'; ctx.strokeRect(chartX, botY, leftW, botH); ctx.font = '11px monospace'; ctx.fillStyle = '#94a3b8'; ctx.fillText('Trajectories (Last 180 Steps)', chartX, botY - 7); const hNuc = state.history_nucleus || []; const hPpl = state.history_ppl || []; const hRep = state.history_rep || []; const nPts = hNuc.length; if (nPts > 1) { let maxPpl = 10; for (let i = 0; i < nPts; i++) if (hPpl[i] > maxPpl) maxPpl = hPpl[i]; function drawSeries(arr, maxVal, color) { ctx.beginPath(); for (let i = 0; i < nPts; i++) { const sx = chartX + (i / (nPts - 1)) * leftW; const sy = botY + botH - Math.min(1, arr[i] / maxVal) * (botH - 16) - 6; if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy); } ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.stroke(); } drawSeries(hNuc, 64, '#38bdf8'); drawSeries(hPpl, maxPpl, '#f59e0b'); drawSeries(hRep, 1.0, '#f472b6'); ctx.font = '10px monospace'; ctx.fillStyle = '#38bdf8'; ctx.fillText('|V^(p)|/64', chartX + 8, botY + 14); ctx.fillStyle = '#f59e0b'; ctx.fillText('PPL (max ' + maxPpl.toFixed(0) + ')', chartX + 82, botY + 14); ctx.fillStyle = '#f472b6'; ctx.fillText('Rep Rate', chartX + 188, botY + 14); } ctx.fillStyle = '#0c1320'; ctx.fillRect(rightX, botY, rightW, botH); ctx.strokeStyle = '#1e293b'; ctx.strokeRect(rightX, botY, rightW, botH); ctx.font = '11px monospace'; ctx.fillStyle = '#94a3b8'; ctx.fillText('Recent Token Stream (Green=Novel, Pink=Repeat)', rightX, botY - 7); const sIds = state.stream_ids || []; const sRep = state.stream_rep || []; const cols = Math.max(4, Math.floor((rightW - 16) / 38)); const chipW = Math.floor((rightW - 16) / cols) - 4; const chipH = 22; for (let i = 0; i < sIds.length; i++) { const col = i % cols; const row = Math.floor(i / cols); const cx = rightX + 8 + col * (chipW + 4); const cy = botY + 10 + row * (chipH + 6); if (cy + chipH > botY + botH - 4) break; const inWin = i >= sIds.length - 4; ctx.fillStyle = sRep[i] ? 'rgba(244, 114, 182, 0.25)' : 'rgba(34, 197, 94, 0.22)'; ctx.strokeStyle = inWin ? '#38bdf8' : (sRep[i] ? '#f472b6' : '#22c55e'); ctx.lineWidth = inWin ? 1.8 : 1; ctx.fillRect(cx, cy, chipW, chipH); ctx.strokeRect(cx, cy, chipW, chipH); ctx.fillStyle = '#e2e8f0'; ctx.font = '10px monospace'; ctx.fillText('t' + sIds[i], cx + 5, cy + 14); } }",
+        "meta": {
+          "stage": "write_code",
+          "model": "gemini-4-neon",
+          "fell_back": false,
+          "ms": 68768,
+          "fallback_from": null,
+          "input_tokens": 3503,
+          "output_tokens": 4282,
+          "thought_tokens": 5599,
+          "cost_usd": 0.158724,
+          "sig": "c915658311ef23886e459f7a1cdc7bb7e132e4dba621d63a5d4f577515c798b4"
+        }
+      }
+    },
+    {
+      "nodeId": "sandbox",
+      "updates": {
+        "state": "done",
+        "caption": "ok \u00b7 0.03 ms/step \u00b7 245 nums",
+        "input": {
+          "seed": 42,
+          "params": {
+            "top_p": 0.9,
+            "temperature": 1,
+            "top_k": 64,
+            "zipf_exponent": 1.1,
+            "repetition_boost": 0.8
+          },
+          "code_lines": 1
+        },
+        "output": {
+          "ok": true,
+          "avgStepMs": 0.03,
+          "maxStepMs": 0.1,
+          "stateNumbers": 245,
+          "tooSlow": false,
+          "stateTooBig": false
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "verify",
+      "updates": {
+        "state": "done",
+        "caption": "4/4 claims pass",
+        "input": [
+          {
+            "id": "C1",
+            "metric": "repetition_rate",
+            "check": {
+              "op": "gt",
+              "value": 0.6
+            },
+            "steps": 200
+          },
+          {
+            "id": "C2",
+            "metric": "perplexity",
+            "check": {
+              "op": "lt",
+              "value": 5
+            },
+            "steps": 200
+          },
+          {
+            "id": "C3",
+            "metric": "mean_nucleus_size",
+            "check": {
+              "op": "between",
+              "value": [
+                2,
+                45
+              ]
+            },
+            "steps": 200
+          },
+          {
+            "id": "C4",
+            "metric": "perplexity",
+            "check": {
+              "op": "gt",
+              "value": 8
+            },
+            "steps": 300
+          }
+        ],
+        "output": [
+          {
+            "claim_id": "C1",
+            "statement": "Over-truncating to near-greedy decoding (top_p = 0.05) triggers the repetition positive feedback loop and produces high repetition (> 0.6).",
+            "paper_ref": "p.9, \u00a75.3 / Fig.9",
+            "metric": "repetition_rate",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0.0085,
+            "measured": "final repetition_rate = 0.995",
+            "expected": "> 0.6",
+            "summary": "final repetition_rate 0.995 > 0.6"
+          },
+          {
+            "claim_id": "C2",
+            "statement": "Low-temperature sampling (t = 0.2) heavily skews probability mass toward top tokens, collapsing generated perplexity below 5.0.",
+            "paper_ref": "p.6, \u00a73.3 / Eq.4",
+            "metric": "perplexity",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0.005,
+            "measured": "final perplexity = 1.1632",
+            "expected": "< 5",
+            "summary": "final perplexity 1.1632 < 5"
+          },
+          {
+            "claim_id": "C3",
+            "statement": "Nucleus sampling at p = 0.9 dynamically truncates the unreliable tail so that the average candidate pool stays compact (between 2 and 45 tokens out of 64).",
+            "paper_ref": "p.5, \u00a73.1 / Fig.5",
+            "metric": "mean_nucleus_size",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0.0035,
+            "measured": "final mean_nucleus_size = 12.765",
+            "expected": "in [2, 45]",
+            "summary": "final mean_nucleus_size 12.765 \u2208 [2, 45]"
+          },
+          {
+            "claim_id": "C4",
+            "statement": "Pure sampling without truncation (top_p = 1.0, t = 1.0, top_k = 64) draws from the long tail and produces substantially higher perplexity (> 8.0) than low-temperature or greedy decoding.",
+            "paper_ref": "p.7, \u00a74.2 / Table 1",
+            "metric": "perplexity",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0.003,
+            "measured": "final perplexity = 21.1667",
+            "expected": "> 8",
+            "summary": "final perplexity 21.1667 > 8"
+          }
+        ],
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "repair",
+      "repairRound": 0,
+      "updates": {
+        "state": "skipped",
+        "caption": "repair 0/2 \u00b7 not needed",
+        "input": null,
+        "output": null,
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "ready",
+      "updates": {
+        "state": "done",
+        "caption": "4/4 claims pass",
+        "input": {
+          "rounds": 0
+        },
+        "output": {
+          "status": "ready",
+          "verification": [
+            {
+              "claim_id": "C1",
+              "statement": "Over-truncating to near-greedy decoding (top_p = 0.05) triggers the repetition positive feedback loop and produces high repetition (> 0.6).",
+              "paper_ref": "p.9, \u00a75.3 / Fig.9",
+              "metric": "repetition_rate",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0.0085,
+              "measured": "final repetition_rate = 0.995",
+              "expected": "> 0.6",
+              "summary": "final repetition_rate 0.995 > 0.6"
+            },
+            {
+              "claim_id": "C2",
+              "statement": "Low-temperature sampling (t = 0.2) heavily skews probability mass toward top tokens, collapsing generated perplexity below 5.0.",
+              "paper_ref": "p.6, \u00a73.3 / Eq.4",
+              "metric": "perplexity",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0.005,
+              "measured": "final perplexity = 1.1632",
+              "expected": "< 5",
+              "summary": "final perplexity 1.1632 < 5"
+            },
+            {
+              "claim_id": "C3",
+              "statement": "Nucleus sampling at p = 0.9 dynamically truncates the unreliable tail so that the average candidate pool stays compact (between 2 and 45 tokens out of 64).",
+              "paper_ref": "p.5, \u00a73.1 / Fig.5",
+              "metric": "mean_nucleus_size",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0.0035,
+              "measured": "final mean_nucleus_size = 12.765",
+              "expected": "in [2, 45]",
+              "summary": "final mean_nucleus_size 12.765 \u2208 [2, 45]"
+            },
+            {
+              "claim_id": "C4",
+              "statement": "Pure sampling without truncation (top_p = 1.0, t = 1.0, top_k = 64) draws from the long tail and produces substantially higher perplexity (> 8.0) than low-temperature or greedy decoding.",
+              "paper_ref": "p.7, \u00a74.2 / Table 1",
+              "metric": "perplexity",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0.003,
+              "measured": "final perplexity = 21.1667",
+              "expected": "> 8",
+              "summary": "final perplexity 21.1667 > 8"
+            }
+          ]
+        },
+        "meta": null
+      }
+    }
+  ],
+  "budget": {
+    "ok": true,
+    "avgStepMs": 0.03,
+    "maxStepMs": 0.1,
+    "stateNumbers": 245,
+    "tooSlow": false,
+    "stateTooBig": false
+  },
+  "total_cost_usd": 0.361266,
+  "saved_at": "2026-12-05T04:09:36.904247+00:00"
+}

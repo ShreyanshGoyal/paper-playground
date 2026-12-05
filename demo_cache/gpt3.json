@@ -1,0 +1,174 @@
+{
+  "paper_key": "arxiv-2005.14165",
+  "arxiv_url": "https://arxiv.org/abs/2005.14165",
+  "model": "gemini-4-neon",
+  "prompt_version": "v1",
+  "spec": {
+    "title": "Language Models are Few-Shot Learners",
+    "one_line_mechanism": "Scaling autoregressive Transformer language models up to 175 billion parameters trained on 300 billion tokens enables task-agnostic zero-, one-, and few-shot in-context learning via forward-pass conditioning without gradient updates; this emergent large-scale phenomenon cannot be faithfully simplified into a browser-scale 2D toy simulation.",
+    "gate": {
+      "simulatable": false,
+      "toy_plan": "",
+      "reason": "The paper's core effect\u2014strong few-shot in-context learning across diverse NLP, arithmetic, and reasoning benchmarks\u2014only emerges when scaling autoregressive Transformers to tens or hundreds of billions of parameters (13B\u2013175B) trained on hundreds of billions of web tokens. It requires massive GPU pretraining rather than a self-contained low-dimensional mathematical update rule that can faithfully run within a browser toy compute budget.",
+      "closest_toy_mechanism": "A small-scale in-context linear regression or Bayesian mixture-of-tasks toy model (e.g., conditioning a fixed linear-attention head or posterior over K synthetic 2D (x, y) prompt demonstrations) to explore how inference-time conditioning adapts predictions without weight updates."
+    },
+    "state_variables": [],
+    "parameters": [],
+    "update_rules": [],
+    "metrics": [],
+    "claims": []
+  },
+  "code": "",
+  "verification": [],
+  "repair_log": [],
+  "trace": [
+    {
+      "nodeId": "paper_in",
+      "updates": {
+        "state": "done",
+        "caption": "arxiv-2005.14165",
+        "input": {
+          "arxiv_url": "https://arxiv.org/abs/2005.14165"
+        },
+        "output": {
+          "paper_key": "arxiv-2005.14165",
+          "cached": false
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "extract_spec",
+      "updates": {
+        "state": "done",
+        "caption": "neon \u00b7 17.9 s \u00b7 $0.36 \u00b7 0p, 0c",
+        "input": {
+          "arxiv_url": "https://arxiv.org/abs/2005.14165"
+        },
+        "output": {
+          "title": "Language Models are Few-Shot Learners",
+          "one_line_mechanism": "Scaling autoregressive Transformer language models up to 175 billion parameters trained on 300 billion tokens enables task-agnostic zero-, one-, and few-shot in-context learning via forward-pass conditioning without gradient updates; this emergent large-scale phenomenon cannot be faithfully simplified into a browser-scale 2D toy simulation.",
+          "gate": {
+            "simulatable": false,
+            "toy_plan": "",
+            "reason": "The paper's core effect\u2014strong few-shot in-context learning across diverse NLP, arithmetic, and reasoning benchmarks\u2014only emerges when scaling autoregressive Transformers to tens or hundreds of billions of parameters (13B\u2013175B) trained on hundreds of billions of web tokens. It requires massive GPU pretraining rather than a self-contained low-dimensional mathematical update rule that can faithfully run within a browser toy compute budget.",
+            "closest_toy_mechanism": "A small-scale in-context linear regression or Bayesian mixture-of-tasks toy model (e.g., conditioning a fixed linear-attention head or posterior over K synthetic 2D (x, y) prompt demonstrations) to explore how inference-time conditioning adapts predictions without weight updates."
+          },
+          "state_variables": [],
+          "parameters": [],
+          "update_rules": [],
+          "metrics": [],
+          "claims": []
+        },
+        "meta": {
+          "stage": "extract_spec",
+          "model": "gemini-4-neon",
+          "fell_back": false,
+          "ms": 17940,
+          "fallback_from": null,
+          "input_tokens": 113213,
+          "output_tokens": 278,
+          "thought_tokens": 867,
+          "cost_usd": 0.356814,
+          "sig": "097dba29f9cf8156b3c53c386934377287547131ab264fed3342b800bef73d43"
+        }
+      }
+    },
+    {
+      "nodeId": "gate",
+      "updates": {
+        "state": "failed",
+        "caption": "no \u00b7 not toy-simulatable",
+        "input": {
+          "title": "Language Models are Few-Shot Learners",
+          "one_line_mechanism": "Scaling autoregressive Transformer language models up to 175 billion parameters trained on 300 billion tokens enables task-agnostic zero-, one-, and few-shot in-context learning via forward-pass conditioning without gradient updates; this emergent large-scale phenomenon cannot be faithfully simplified into a browser-scale 2D toy simulation."
+        },
+        "output": {
+          "simulatable": false,
+          "toy_plan": "",
+          "reason": "The paper's core effect\u2014strong few-shot in-context learning across diverse NLP, arithmetic, and reasoning benchmarks\u2014only emerges when scaling autoregressive Transformers to tens or hundreds of billions of parameters (13B\u2013175B) trained on hundreds of billions of web tokens. It requires massive GPU pretraining rather than a self-contained low-dimensional mathematical update rule that can faithfully run within a browser toy compute budget.",
+          "closest_toy_mechanism": "A small-scale in-context linear regression or Bayesian mixture-of-tasks toy model (e.g., conditioning a fixed linear-attention head or posterior over K synthetic 2D (x, y) prompt demonstrations) to explore how inference-time conditioning adapts predictions without weight updates."
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "not_simulatable",
+      "updates": {
+        "state": "done",
+        "caption": "closest: A small-scale in-context linear re",
+        "input": {
+          "reason": "The paper's core effect\u2014strong few-shot in-context learning across diverse NLP, arithmetic, and reasoning benchmarks\u2014only emerges when scaling autoregressive Transformers to tens or hundreds of billions of parameters (13B\u2013175B) trained on hundreds of billions of web tokens. It requires massive GPU pretraining rather than a self-contained low-dimensional mathematical update rule that can faithfully run within a browser toy compute budget."
+        },
+        "output": {
+          "simulatable": false,
+          "toy_plan": "",
+          "reason": "The paper's core effect\u2014strong few-shot in-context learning across diverse NLP, arithmetic, and reasoning benchmarks\u2014only emerges when scaling autoregressive Transformers to tens or hundreds of billions of parameters (13B\u2013175B) trained on hundreds of billions of web tokens. It requires massive GPU pretraining rather than a self-contained low-dimensional mathematical update rule that can faithfully run within a browser toy compute budget.",
+          "closest_toy_mechanism": "A small-scale in-context linear regression or Bayesian mixture-of-tasks toy model (e.g., conditioning a fixed linear-attention head or posterior over K synthetic 2D (x, y) prompt demonstrations) to explore how inference-time conditioning adapts predictions without weight updates."
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "write_code",
+      "updates": {
+        "state": "skipped",
+        "caption": "stopped at gate",
+        "input": null,
+        "output": null,
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "sandbox",
+      "updates": {
+        "state": "skipped",
+        "caption": "stopped at gate",
+        "input": null,
+        "output": null,
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "verify",
+      "updates": {
+        "state": "skipped",
+        "caption": "stopped at gate",
+        "input": null,
+        "output": null,
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "repair",
+      "repairRound": 0,
+      "updates": {
+        "state": "skipped",
+        "caption": "stopped at gate",
+        "input": null,
+        "output": null,
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "ready",
+      "updates": {
+        "state": "skipped",
+        "caption": "stopped at gate",
+        "input": null,
+        "output": null,
+        "meta": null
+      }
+    }
+  ],
+  "budget": {
+    "ok": true,
+    "avgStepMs": 0.03,
+    "maxStepMs": 0.1,
+    "stateNumbers": 245,
+    "tooSlow": false,
+    "stateTooBig": false
+  },
+  "total_cost_usd": 0.356814,
+  "saved_at": "2026-12-05T04:10:07.641738+00:00"
+}

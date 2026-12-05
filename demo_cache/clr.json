@@ -1,0 +1,946 @@
+{
+  "paper_key": "arxiv-1506.01186",
+  "arxiv_url": "https://arxiv.org/abs/1506.01186",
+  "model": "gemini-4-neon",
+  "prompt_version": "v1",
+  "spec": {
+    "title": "Cyclical Learning Rates for Training Neural Networks",
+    "one_line_mechanism": "Cyclically varying the SGD learning rate in a triangular wave between base_lr and max_lr rapidly traverses flat saddle-point plateaus while settling into narrow minima, simplified from deep image-classification networks to a 2D non-convex saddle-plateau loss surface with a side-by-side fixed-LR baseline.",
+    "gate": {
+      "simulatable": true,
+      "toy_plan": "2D saddle-plateau cyclical LR trajectories",
+      "reason": "The paper's core mechanism is an explicit iteration-indexed triangular learning rate schedule for SGD whose key effect\u2014rapidly traversing low-gradient saddle plateaus without diverging in high-curvature directions\u2014is faithfully captured on a 2D non-convex loss surface within a few hundred steps.",
+      "closest_toy_mechanism": "2D SGD trajectory on an anisotropic saddle-plateau loss surface comparing triangular/triangular2 cyclical learning rates against a fixed base learning rate."
+    },
+    "state_variables": [
+      {
+        "name": "theta_x",
+        "meaning": "Parameter coordinate of the CLR-trained SGD particle along the non-convex saddle-plateau axis."
+      },
+      {
+        "name": "theta_y",
+        "meaning": "Parameter coordinate of the CLR-trained SGD particle along the high-curvature transverse valley axis."
+      },
+      {
+        "name": "iter",
+        "meaning": "Current SGD training iteration counter t."
+      },
+      {
+        "name": "current_lr",
+        "meaning": "Active learning rate epsilon_t computed by the cyclical triangular schedule at iteration t."
+      },
+      {
+        "name": "baseline_x",
+        "meaning": "X-coordinate of a parallel reference SGD particle trained with a constant fixed learning rate equal to base_lr."
+      },
+      {
+        "name": "baseline_y",
+        "meaning": "Y-coordinate of a parallel reference SGD particle trained with a constant fixed learning rate equal to base_lr."
+      }
+    ],
+    "parameters": [
+      {
+        "name": "base_lr",
+        "symbol": "base_lr",
+        "default": 0.01,
+        "min": 0.002,
+        "max": 0.1,
+        "step": 0.002,
+        "meaning": "Minimum (lower bound) learning rate of the cyclical schedule and constant learning rate of the fixed baseline.",
+        "paper_ref": "p.2, \u00a73.1 / Fig.2"
+      },
+      {
+        "name": "max_lr",
+        "symbol": "max_lr",
+        "default": 0.22,
+        "min": 0.002,
+        "max": 0.5,
+        "step": 0.002,
+        "meaning": "Maximum (upper bound) learning rate reached at the peak of the first triangular cycle.",
+        "paper_ref": "p.2, \u00a73.1 / Fig.2"
+      },
+      {
+        "name": "stepsize",
+        "symbol": "stepsize",
+        "default": 40.0,
+        "min": 10.0,
+        "max": 120.0,
+        "step": 5.0,
+        "meaning": "Number of SGD iterations in half a cycle (full cycle length is 2 * stepsize).",
+        "paper_ref": "p.3, \u00a73.1 / \u00a73.2"
+      },
+      {
+        "name": "cycle_decay",
+        "symbol": "decay",
+        "default": 0.5,
+        "min": 0.25,
+        "max": 1.0,
+        "step": 0.05,
+        "meaning": "Multiplicative decay applied to (max_lr - base_lr) after each full cycle (1.0 recovers triangular; 0.5 recovers triangular2).",
+        "paper_ref": "p.3, \u00a73.1 / App.A"
+      },
+      {
+        "name": "valley_curvature",
+        "symbol": "kappa_y",
+        "default": 4.0,
+        "min": 1.0,
+        "max": 8.0,
+        "step": 0.5,
+        "meaning": "Transverse curvature coefficient of the 2D valley (Hessian L_yy = 2 * kappa_y), setting the upper stability limit for large learning rates.",
+        "paper_ref": "p.2, \u00a73.1"
+      }
+    ],
+    "update_rules": [
+      {
+        "description": "Compute the cyclical triangular / triangular2 learning rate for the current iteration.",
+        "pseudo_code": "cycle = floor(1 + iter / (2 * stepsize)); x_phase = abs(iter / stepsize - 2 * cycle + 1); amp = (max_lr - base_lr) * (cycle_decay ** (cycle - 1)); current_lr = base_lr + amp * max(0, 1 - x_phase)",
+        "paper_ref": "p.3, \u00a73.1 / App.A"
+      },
+      {
+        "description": "Evaluate the gradient of the 2D saddle-plateau loss L(x, y) = 0.25*(x^2 - 1)^2 - 0.42*x + valley_curvature*y^2 + 0.4574 and apply the CLR SGD parameter update.",
+        "pseudo_code": "gx = theta_x * (theta_x^2 - 1) - 0.42; gy = 2 * valley_curvature * theta_y; theta_x = theta_x - current_lr * gx; theta_y = theta_y - current_lr * gy",
+        "paper_ref": "p.1, \u00a71 / p.3, \u00a73.1"
+      },
+      {
+        "description": "Update the fixed-LR baseline particle from the same initial state (-1.1, 0.3) using constant base_lr and advance the iteration counter.",
+        "pseudo_code": "bgx = baseline_x * (baseline_x^2 - 1) - 0.42; bgy = 2 * valley_curvature * baseline_y; baseline_x = baseline_x - base_lr * bgx; baseline_y = baseline_y - base_lr * bgy; iter = iter + 1",
+        "paper_ref": "p.1, \u00a71 / p.4, Table 1"
+      }
+    ],
+    "metrics": [
+      {
+        "name": "loss",
+        "meaning": "Current value of the 2D non-convex saddle-plateau loss L(theta_x, theta_y) for the CLR trajectory."
+      },
+      {
+        "name": "current_lr",
+        "meaning": "Instantaneous cyclical learning rate epsilon_t applied at the current step."
+      },
+      {
+        "name": "baseline_loss",
+        "meaning": "Current 2D loss L(baseline_x, baseline_y) of the fixed base_lr reference trajectory."
+      }
+    ],
+    "claims": [
+      {
+        "id": "C1",
+        "statement": "Cycling the learning rate between base_lr and max_lr enables SGD to traverse the flat saddle plateau rapidly and reach low loss within 3 cycles.",
+        "paper_ref": "p.3, \u00a73.1 / Fig.1",
+        "test": {
+          "param_overrides": {
+            "base_lr": 0.01,
+            "max_lr": 0.22,
+            "stepsize": 40.0,
+            "cycle_decay": 0.5
+          },
+          "steps": 240,
+          "metric": "loss",
+          "check": {
+            "op": "lt",
+            "value": 0.05
+          }
+        }
+      },
+      {
+        "id": "C2",
+        "statement": "Keeping a small fixed learning rate (max_lr equal to base_lr) causes SGD to crawl across the low-gradient saddle plateau and remain at high loss after the same number of iterations.",
+        "paper_ref": "p.1, \u00a71 / p.3, \u00a73.1",
+        "test": {
+          "param_overrides": {
+            "base_lr": 0.01,
+            "max_lr": 0.01,
+            "stepsize": 40.0
+          },
+          "steps": 240,
+          "metric": "loss",
+          "check": {
+            "op": "gt",
+            "value": 0.5
+          }
+        }
+      },
+      {
+        "id": "C3",
+        "statement": "Halving the learning rate amplitude each cycle (triangular2 policy, cycle_decay = 0.5) over 4 cycles allows the trajectory to settle smoothly into the minimum.",
+        "paper_ref": "p.3, \u00a73.1 / \u00a73.2",
+        "test": {
+          "param_overrides": {
+            "base_lr": 0.01,
+            "max_lr": 0.22,
+            "stepsize": 40.0,
+            "cycle_decay": 0.5
+          },
+          "steps": 320,
+          "metric": "loss",
+          "check": {
+            "op": "converges",
+            "value": null
+          }
+        }
+      },
+      {
+        "id": "C4",
+        "statement": "Setting max_lr above the curvature stability boundary causes the high-LR phase to destabilize training and diverge.",
+        "paper_ref": "p.1, \u00a71 / p.3, \u00a73.3",
+        "test": {
+          "param_overrides": {
+            "base_lr": 0.01,
+            "max_lr": 0.45,
+            "stepsize": 40.0,
+            "cycle_decay": 1.0
+          },
+          "steps": 160,
+          "metric": "loss",
+          "check": {
+            "op": "gt",
+            "value": 10.0
+          }
+        }
+      }
+    ]
+  },
+  "code": "function createSim(params, rand) {\n  const p = params || {};\n  const base_lr = Number(p.base_lr ?? 0.01);\n  const max_lr = Number(p.max_lr ?? 0.22);\n  const stepsize = Math.max(1, Number(p.stepsize ?? 40.0));\n  const cycle_decay = Number(p.cycle_decay ?? 0.5);\n  const valley_curvature = Number(p.valley_curvature ?? 4.0);\n\n  const SIGMA_G = 0.002;\n  const QUARTIC_Y = 0.05;\n  const MAX_HIST = 240;\n  const CLAMP = 1e4;\n\n  let theta_x = -1.1;\n  let theta_y = 0.3;\n  let baseline_x = -1.1;\n  let baseline_y = 0.3;\n  let iter = 0;\n  let current_lr = base_lr;\n  let diverged = false;\n\n  function calcLoss(x, y) {\n    const t = x * x - 1;\n    const val = 0.25 * t * t - 0.42 * x + valley_curvature * y * y + QUARTIC_Y * y * y * y * y + 0.4574;\n    return Number.isFinite(val) ? Math.max(0, val) : 1e12;\n  }\n\n  function randn() {\n    const u1 = Math.max(1e-12, rand());\n    const u2 = rand();\n    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);\n  }\n\n  function computeLr(t) {\n    const cycle = Math.floor(1 + t / (2 * stepsize));\n    const x_phase = Math.abs(t / stepsize - 2 * cycle + 1);\n    const amp = (max_lr - base_lr) * Math.pow(cycle_decay, cycle - 1);\n    return base_lr + amp * Math.max(0, 1 - x_phase);\n  }\n\n  const initLoss = calcLoss(theta_x, theta_y);\n  const clrPath = [[theta_x, theta_y]];\n  const basePath = [[baseline_x, baseline_y]];\n  const lrHist = [current_lr];\n  const lossHist = [initLoss];\n  const baseLossHist = [initLoss];\n\n  function pushCap(arr, item) {\n    arr.push(item);\n    if (arr.length > MAX_HIST) arr.shift();\n  }\n\n  function step() {\n    current_lr = computeLr(iter);\n    const zx = randn();\n    const zy = randn();\n\n    if (!diverged) {\n      const gx = theta_x * (theta_x * theta_x - 1) - 0.42 + SIGMA_G * zx;\n      const gy = 2 * valley_curvature * theta_y + 4 * QUARTIC_Y * theta_y * theta_y * theta_y + SIGMA_G * zy;\n      const nx = theta_x - current_lr * gx;\n      const ny = theta_y - current_lr * gy;\n      if (!Number.isFinite(nx) || !Number.isFinite(ny) || Math.abs(nx) > CLAMP || Math.abs(ny) > CLAMP) {\n        diverged = true;\n        theta_x = Math.max(-CLAMP, Math.min(CLAMP, Number.isFinite(nx) ? nx : CLAMP));\n        theta_y = Math.max(-CLAMP, Math.min(CLAMP, Number.isFinite(ny) ? ny : CLAMP));\n      } else {\n        theta_x = nx;\n        theta_y = ny;\n      }\n    }\n\n    const bgx = baseline_x * (baseline_x * baseline_x - 1) - 0.42 + SIGMA_G * zx;\n    const bgy = 2 * valley_curvature * baseline_y + 4 * QUARTIC_Y * baseline_y * baseline_y * baseline_y + SIGMA_G * zy;\n    const bnx = baseline_x - base_lr * bgx;\n    const bny = baseline_y - base_lr * bgy;\n    if (Number.isFinite(bnx) && Number.isFinite(bny)) {\n      baseline_x = Math.max(-CLAMP, Math.min(CLAMP, bnx));\n      baseline_y = Math.max(-CLAMP, Math.min(CLAMP, bny));\n    }\n\n    iter += 1;\n    const loss = calcLoss(theta_x, theta_y);\n    const bLoss = calcLoss(baseline_x, baseline_y);\n\n    pushCap(clrPath, [theta_x, theta_y]);\n    pushCap(basePath, [baseline_x, baseline_y]);\n    pushCap(lrHist, current_lr);\n    pushCap(lossHist, loss);\n    pushCap(baseLossHist, bLoss);\n  }\n\n  function getMetrics() {\n    return {\n      loss: calcLoss(theta_x, theta_y),\n      current_lr: current_lr,\n      baseline_loss: calcLoss(baseline_x, baseline_y)\n    };\n  }\n\n  function getState() {\n    return {\n      theta_x, theta_y, baseline_x, baseline_y,\n      iter, current_lr, diverged,\n      loss: calcLoss(theta_x, theta_y),\n      baseline_loss: calcLoss(baseline_x, baseline_y),\n      base_lr, max_lr, stepsize, cycle_decay, valley_curvature,\n      clrPath: clrPath.map(pt => [pt[0], pt[1]]),\n      basePath: basePath.map(pt => [pt[0], pt[1]]),\n      lrHist: lrHist.slice(),\n      lossHist: lossHist.slice(),\n      baseLossHist: baseLossHist.slice()\n    };\n  }\n\n  return { step, getMetrics, getState };\n}\n\nfunction render(ctx, width, height, state) {\n  ctx.fillStyle = '#070b12';\n  ctx.fillRect(0, 0, width, height);\n  if (!state) return;\n\n  const pad = 16;\n  const leftW = Math.max(120, Math.floor(width * 0.58) - pad * 1.5);\n  const rightX = pad + leftW + pad;\n  const rightW = Math.max(100, width - rightX - pad);\n  const panelH = Math.max(100, height - pad * 2);\n\n  // Left panel: 2D loss surface\n  const xMin = -1.5, xMax = 1.6, yMin = -0.65, yMax = 0.65;\n  const toX = x => pad + ((x - xMin) / (xMax - xMin)) * leftW;\n  const toY = y => pad + panelH - ((y - yMin) / (yMax - yMin)) * panelH;\n\n  const cols = 48, rows = 32;\n  const cw = leftW / cols, ch = panelH / rows;\n  const ky = state.valley_curvature || 4.0;\n  for (let i = 0; i < cols; i++) {\n    const x = xMin + ((i + 0.5) / cols) * (xMax - xMin);\n    const t = x * x - 1;\n    const lx = 0.25 * t * t - 0.42 * x + 0.4574;\n    for (let j = 0; j < rows; j++) {\n      const y = yMax - ((j + 0.5) / rows) * (yMax - yMin);\n      const L = Math.max(0, lx + ky * y * y);\n      const v = Math.min(1, Math.log1p(L * 2.5) / 2.6);\n      const r = Math.floor(12 + v * 36);\n      const g = Math.floor(20 + (1 - v) * 38 + v * 14);\n      const b = Math.floor(42 + (1 - v) * 48 + v * 30);\n      ctx.fillStyle = `rgb(${r},${g},${b})`;\n      ctx.fillRect(pad + i * cw, pad + j * ch, cw + 0.8, ch + 0.8);\n    }\n  }\n\n  // Saddle plateau highlight band\n  ctx.fillStyle = 'rgba(245, 158, 11, 0.09)';\n  ctx.fillRect(toX(-0.8), pad, toX(-0.35) - toX(-0.8), panelH);\n\n  // Axes & border\n  ctx.strokeStyle = '#1e293b';\n  ctx.lineWidth = 1;\n  ctx.strokeRect(pad, pad, leftW, panelH);\n  ctx.beginPath();\n  ctx.moveTo(pad, toY(0));\n  ctx.lineTo(pad + leftW, toY(0));\n  ctx.stroke();\n\n  // Global minimum marker\n  const minX = toX(1.166), minY = toY(0);\n  ctx.strokeStyle = '#22c55e';\n  ctx.lineWidth = 2;\n  ctx.beginPath();\n  ctx.arc(minX, minY, 6, 0, Math.PI * 2);\n  ctx.stroke();\n  ctx.fillStyle = '#22c55e';\n  ctx.font = '11px monospace';\n  ctx.fillText('Min', minX - 10, minY - 11);\n  ctx.fillStyle = '#f59e0b';\n  ctx.fillText('Saddle Plateau', toX(-0.78), pad + panelH - 10);\n\n  function drawPath(path, color) {\n    if (!path || path.length < 2) return;\n    ctx.strokeStyle = color;\n    ctx.lineWidth = 2;\n    ctx.beginPath();\n    for (let i = 0; i < path.length; i++) {\n      const px = Math.max(pad, Math.min(pad + leftW, toX(path[i][0])));\n      const py = Math.max(pad, Math.min(pad + panelH, toY(path[i][1])));\n      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);\n    }\n    ctx.stroke();\n  }\n\n  drawPath(state.basePath, '#f59e0b');\n  drawPath(state.clrPath, state.diverged ? '#f472b6' : '#38bdf8');\n\n  // Particles\n  const bx = Math.max(pad, Math.min(pad + leftW, toX(state.baseline_x)));\n  const by = Math.max(pad, Math.min(pad + panelH, toY(state.baseline_y)));\n  ctx.fillStyle = '#f59e0b';\n  ctx.beginPath();\n  ctx.arc(bx, by, 5, 0, Math.PI * 2);\n  ctx.fill();\n\n  const cx = Math.max(pad, Math.min(pad + leftW, toX(state.theta_x)));\n  const cy = Math.max(pad, Math.min(pad + panelH, toY(state.theta_y)));\n  ctx.fillStyle = state.diverged ? '#f472b6' : '#38bdf8';\n  ctx.beginPath();\n  ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);\n  ctx.fill();\n\n  // Right top panel: LR schedule\n  const subH = Math.floor((panelH - pad) / 2);\n  const topY = pad;\n  const botY = pad + subH + pad;\n\n  function drawBox(x, y, w, h, title) {\n    ctx.fillStyle = '#0c1322';\n    ctx.fillRect(x, y, w, h);\n    ctx.strokeStyle = '#1e293b';\n    ctx.lineWidth = 1;\n    ctx.strokeRect(x, y, w, h);\n    ctx.fillStyle = '#e2e8f0';\n    ctx.font = 'bold 11px monospace';\n    ctx.fillText(title, x + 8, y + 16);\n  }\n\n  drawBox(rightX, topY, rightW, subH, 'Learning Rate Schedule (CLR)');\n  const stabLr = 1 / Math.max(0.5, ky);\n  const lrMaxScale = Math.max(state.max_lr * 1.15, stabLr * 1.15, 0.05);\n  const lrPlotY = v => topY + subH - 12 - (Math.min(lrMaxScale, Math.max(0, v)) / lrMaxScale) * (subH - 34);\n\n  // Stability limit line\n  ctx.setLineDash([4, 4]);\n  ctx.strokeStyle = '#f472b6';\n  ctx.beginPath();\n  ctx.moveTo(rightX + 6, lrPlotY(stabLr));\n  ctx.lineTo(rightX + rightW - 6, lrPlotY(stabLr));\n  ctx.stroke();\n  ctx.setLineDash([]);\n  ctx.fillStyle = '#f472b6';\n  ctx.font = '10px monospace';\n  ctx.fillText('stability ' + stabLr.toFixed(2), rightX + rightW - 92, lrPlotY(stabLr) - 4);\n\n  // Base LR line\n  ctx.strokeStyle = 'rgba(245,158,11,0.5)';\n  ctx.beginPath();\n  ctx.moveTo(rightX + 6, lrPlotY(state.base_lr));\n  ctx.lineTo(rightX + rightW - 6, lrPlotY(state.base_lr));\n  ctx.stroke();\n\n  // CLR curve\n  const lrH = state.lrHist || [];\n  if (lrH.length > 1) {\n    ctx.strokeStyle = '#38bdf8';\n    ctx.lineWidth = 2;\n    ctx.beginPath();\n    for (let i = 0; i < lrH.length; i++) {\n      const px = rightX + 8 + (i / Math.max(1, lrH.length - 1)) * (rightW - 16);\n      const py = lrPlotY(lrH[i]);\n      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);\n    }\n    ctx.stroke();\n  }\n\n  // Right bottom panel: Loss comparison\n  drawBox(rightX, botY, rightW, subH, 'Loss: CLR (cyan) vs Fixed (amber)');\n  const lH = state.lossHist || [];\n  const bH = state.baseLossHist || [];\n  const lossPlotY = v => {\n    const lv = Math.log10(Math.max(1e-4, Math.min(100, v)));\n    const norm = (lv - (-4)) / (2 - (-4));\n    return botY + subH - 12 - Math.max(0, Math.min(1, norm)) * (subH - 34);\n  };\n\n  function drawSeries(arr, color) {\n    if (arr.length < 2) return;\n    ctx.strokeStyle = color;\n    ctx.lineWidth = 2;\n    ctx.beginPath();\n    for (let i = 0; i < arr.length; i++) {\n      const px = rightX + 8 + (i / Math.max(1, arr.length - 1)) * (rightW - 16);\n      const py = lossPlotY(arr[i]);\n      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);\n    }\n    ctx.stroke();\n  }\n  drawSeries(bH, '#f59e0b');\n  drawSeries(lH, state.diverged ? '#f472b6' : '#38bdf8');\n\n  // Compact Top-Left HUD\n  ctx.fillStyle = 'rgba(7, 11, 18, 0.84)';\n  ctx.fillRect(pad + 8, pad + 8, 178, 86);\n  ctx.strokeStyle = '#334155';\n  ctx.lineWidth = 1;\n  ctx.strokeRect(pad + 8, pad + 8, 178, 86);\n  ctx.font = '11px monospace';\n  ctx.fillStyle = '#e2e8f0';\n  ctx.fillText('Iter: ' + state.iter, pad + 16, pad + 26);\n  ctx.fillStyle = '#38bdf8';\n  ctx.fillText('LR:   ' + state.current_lr.toFixed(4), pad + 16, pad + 42);\n  ctx.fillStyle = state.diverged ? '#f472b6' : '#22c55e';\n  const lossStr = state.loss > 999 ? state.loss.toExponential(1) : state.loss.toFixed(4);\n  ctx.fillText('CLR L:  ' + lossStr, pad + 16, pad + 58);\n  ctx.fillStyle = '#f59e0b';\n  ctx.fillText('Base L: ' + state.baseline_loss.toFixed(4), pad + 16, pad + 74);\n  if (state.diverged) {\n    ctx.fillStyle = '#f472b6';\n    ctx.fillText('STATUS: DIVERGED', pad + 16, pad + 88);\n  }\n}",
+  "verification": [
+    {
+      "claim_id": "C1",
+      "statement": "Cycling the learning rate between base_lr and max_lr enables SGD to traverse the flat saddle plateau rapidly and reach low loss within 3 cycles.",
+      "paper_ref": "p.3, \u00a73.1 / Fig.1",
+      "metric": "loss",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0.0021,
+      "measured": "final loss = 4.27e-8",
+      "expected": "< 0.05",
+      "summary": "final loss 4.27e-8 < 0.05"
+    },
+    {
+      "claim_id": "C2",
+      "statement": "Keeping a small fixed learning rate (max_lr equal to base_lr) causes SGD to crawl across the low-gradient saddle plateau and remain at high loss after the same number of iterations.",
+      "paper_ref": "p.1, \u00a71 / p.3, \u00a73.1",
+      "metric": "loss",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0.0033,
+      "measured": "final loss = 0.8156",
+      "expected": "> 0.5",
+      "summary": "final loss 0.8156 > 0.5"
+    },
+    {
+      "claim_id": "C3",
+      "statement": "Halving the learning rate amplitude each cycle (triangular2 policy, cycle_decay = 0.5) over 4 cycles allows the trajectory to settle smoothly into the minimum.",
+      "paper_ref": "p.3, \u00a73.1 / \u00a73.2",
+      "metric": "loss",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0.0009,
+      "measured": "tail spread 1.22e-7 (0.0% of total 1.2311)",
+      "expected": "tail spread < 5% of total",
+      "summary": "loss tail spread 0.0% < 5%"
+    },
+    {
+      "claim_id": "C4",
+      "statement": "Setting max_lr above the curvature stability boundary causes the high-LR phase to destabilize training and diverge.",
+      "paper_ref": "p.1, \u00a71 / p.3, \u00a73.3",
+      "metric": "loss",
+      "passed": true,
+      "tooSlow": false,
+      "avgStepMs": 0,
+      "measured": "final loss = 5.00e+14",
+      "expected": "> 10",
+      "summary": "final loss 5.00e+14 > 10"
+    }
+  ],
+  "repair_log": [],
+  "trace": [
+    {
+      "nodeId": "paper_in",
+      "updates": {
+        "state": "done",
+        "caption": "arxiv-1506.01186",
+        "input": {
+          "arxiv_url": "https://arxiv.org/abs/1506.01186"
+        },
+        "output": {
+          "paper_key": "arxiv-1506.01186",
+          "cached": false
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "extract_spec",
+      "updates": {
+        "state": "done",
+        "caption": "neon \u00b7 79.5 s \u00b7 $0.20 \u00b7 5p, 4c",
+        "input": {
+          "arxiv_url": "https://arxiv.org/abs/1506.01186"
+        },
+        "output": {
+          "title": "Cyclical Learning Rates for Training Neural Networks",
+          "one_line_mechanism": "Cyclically varying the SGD learning rate in a triangular wave between base_lr and max_lr rapidly traverses flat saddle-point plateaus while settling into narrow minima, simplified from deep image-classification networks to a 2D non-convex saddle-plateau loss surface with a side-by-side fixed-LR baseline.",
+          "gate": {
+            "simulatable": true,
+            "toy_plan": "2D saddle-plateau cyclical LR trajectories",
+            "reason": "The paper's core mechanism is an explicit iteration-indexed triangular learning rate schedule for SGD whose key effect\u2014rapidly traversing low-gradient saddle plateaus without diverging in high-curvature directions\u2014is faithfully captured on a 2D non-convex loss surface within a few hundred steps.",
+            "closest_toy_mechanism": "2D SGD trajectory on an anisotropic saddle-plateau loss surface comparing triangular/triangular2 cyclical learning rates against a fixed base learning rate."
+          },
+          "state_variables": [
+            {
+              "name": "theta_x",
+              "meaning": "Parameter coordinate of the CLR-trained SGD particle along the non-convex saddle-plateau axis."
+            },
+            {
+              "name": "theta_y",
+              "meaning": "Parameter coordinate of the CLR-trained SGD particle along the high-curvature transverse valley axis."
+            },
+            {
+              "name": "iter",
+              "meaning": "Current SGD training iteration counter t."
+            },
+            {
+              "name": "current_lr",
+              "meaning": "Active learning rate epsilon_t computed by the cyclical triangular schedule at iteration t."
+            },
+            {
+              "name": "baseline_x",
+              "meaning": "X-coordinate of a parallel reference SGD particle trained with a constant fixed learning rate equal to base_lr."
+            },
+            {
+              "name": "baseline_y",
+              "meaning": "Y-coordinate of a parallel reference SGD particle trained with a constant fixed learning rate equal to base_lr."
+            }
+          ],
+          "parameters": [
+            {
+              "name": "base_lr",
+              "symbol": "base_lr",
+              "default": 0.01,
+              "min": 0.002,
+              "max": 0.1,
+              "step": 0.002,
+              "meaning": "Minimum (lower bound) learning rate of the cyclical schedule and constant learning rate of the fixed baseline.",
+              "paper_ref": "p.2, \u00a73.1 / Fig.2"
+            },
+            {
+              "name": "max_lr",
+              "symbol": "max_lr",
+              "default": 0.22,
+              "min": 0.002,
+              "max": 0.5,
+              "step": 0.002,
+              "meaning": "Maximum (upper bound) learning rate reached at the peak of the first triangular cycle.",
+              "paper_ref": "p.2, \u00a73.1 / Fig.2"
+            },
+            {
+              "name": "stepsize",
+              "symbol": "stepsize",
+              "default": 40,
+              "min": 10,
+              "max": 120,
+              "step": 5,
+              "meaning": "Number of SGD iterations in half a cycle (full cycle length is 2 * stepsize).",
+              "paper_ref": "p.3, \u00a73.1 / \u00a73.2"
+            },
+            {
+              "name": "cycle_decay",
+              "symbol": "decay",
+              "default": 0.5,
+              "min": 0.25,
+              "max": 1,
+              "step": 0.05,
+              "meaning": "Multiplicative decay applied to (max_lr - base_lr) after each full cycle (1.0 recovers triangular; 0.5 recovers triangular2).",
+              "paper_ref": "p.3, \u00a73.1 / App.A"
+            },
+            {
+              "name": "valley_curvature",
+              "symbol": "kappa_y",
+              "default": 4,
+              "min": 1,
+              "max": 8,
+              "step": 0.5,
+              "meaning": "Transverse curvature coefficient of the 2D valley (Hessian L_yy = 2 * kappa_y), setting the upper stability limit for large learning rates.",
+              "paper_ref": "p.2, \u00a73.1"
+            }
+          ],
+          "update_rules": [
+            {
+              "description": "Compute the cyclical triangular / triangular2 learning rate for the current iteration.",
+              "pseudo_code": "cycle = floor(1 + iter / (2 * stepsize)); x_phase = abs(iter / stepsize - 2 * cycle + 1); amp = (max_lr - base_lr) * (cycle_decay ** (cycle - 1)); current_lr = base_lr + amp * max(0, 1 - x_phase)",
+              "paper_ref": "p.3, \u00a73.1 / App.A"
+            },
+            {
+              "description": "Evaluate the gradient of the 2D saddle-plateau loss L(x, y) = 0.25*(x^2 - 1)^2 - 0.42*x + valley_curvature*y^2 + 0.4574 and apply the CLR SGD parameter update.",
+              "pseudo_code": "gx = theta_x * (theta_x^2 - 1) - 0.42; gy = 2 * valley_curvature * theta_y; theta_x = theta_x - current_lr * gx; theta_y = theta_y - current_lr * gy",
+              "paper_ref": "p.1, \u00a71 / p.3, \u00a73.1"
+            },
+            {
+              "description": "Update the fixed-LR baseline particle from the same initial state (-1.1, 0.3) using constant base_lr and advance the iteration counter.",
+              "pseudo_code": "bgx = baseline_x * (baseline_x^2 - 1) - 0.42; bgy = 2 * valley_curvature * baseline_y; baseline_x = baseline_x - base_lr * bgx; baseline_y = baseline_y - base_lr * bgy; iter = iter + 1",
+              "paper_ref": "p.1, \u00a71 / p.4, Table 1"
+            }
+          ],
+          "metrics": [
+            {
+              "name": "loss",
+              "meaning": "Current value of the 2D non-convex saddle-plateau loss L(theta_x, theta_y) for the CLR trajectory."
+            },
+            {
+              "name": "current_lr",
+              "meaning": "Instantaneous cyclical learning rate epsilon_t applied at the current step."
+            },
+            {
+              "name": "baseline_loss",
+              "meaning": "Current 2D loss L(baseline_x, baseline_y) of the fixed base_lr reference trajectory."
+            }
+          ],
+          "claims": [
+            {
+              "id": "C1",
+              "statement": "Cycling the learning rate between base_lr and max_lr enables SGD to traverse the flat saddle plateau rapidly and reach low loss within 3 cycles.",
+              "paper_ref": "p.3, \u00a73.1 / Fig.1",
+              "test": {
+                "param_overrides": {
+                  "base_lr": 0.01,
+                  "max_lr": 0.22,
+                  "stepsize": 40,
+                  "cycle_decay": 0.5
+                },
+                "steps": 240,
+                "metric": "loss",
+                "check": {
+                  "op": "lt",
+                  "value": 0.05
+                }
+              }
+            },
+            {
+              "id": "C2",
+              "statement": "Keeping a small fixed learning rate (max_lr equal to base_lr) causes SGD to crawl across the low-gradient saddle plateau and remain at high loss after the same number of iterations.",
+              "paper_ref": "p.1, \u00a71 / p.3, \u00a73.1",
+              "test": {
+                "param_overrides": {
+                  "base_lr": 0.01,
+                  "max_lr": 0.01,
+                  "stepsize": 40
+                },
+                "steps": 240,
+                "metric": "loss",
+                "check": {
+                  "op": "gt",
+                  "value": 0.5
+                }
+              }
+            },
+            {
+              "id": "C3",
+              "statement": "Halving the learning rate amplitude each cycle (triangular2 policy, cycle_decay = 0.5) over 4 cycles allows the trajectory to settle smoothly into the minimum.",
+              "paper_ref": "p.3, \u00a73.1 / \u00a73.2",
+              "test": {
+                "param_overrides": {
+                  "base_lr": 0.01,
+                  "max_lr": 0.22,
+                  "stepsize": 40,
+                  "cycle_decay": 0.5
+                },
+                "steps": 320,
+                "metric": "loss",
+                "check": {
+                  "op": "converges",
+                  "value": null
+                }
+              }
+            },
+            {
+              "id": "C4",
+              "statement": "Setting max_lr above the curvature stability boundary causes the high-LR phase to destabilize training and diverge.",
+              "paper_ref": "p.1, \u00a71 / p.3, \u00a73.3",
+              "test": {
+                "param_overrides": {
+                  "base_lr": 0.01,
+                  "max_lr": 0.45,
+                  "stepsize": 40,
+                  "cycle_decay": 1
+                },
+                "steps": 160,
+                "metric": "loss",
+                "check": {
+                  "op": "gt",
+                  "value": 10
+                }
+              }
+            }
+          ]
+        },
+        "meta": {
+          "stage": "extract_spec",
+          "model": "gemini-4-neon",
+          "fell_back": false,
+          "ms": 79477,
+          "fallback_from": null,
+          "input_tokens": 19883,
+          "output_tokens": 2701,
+          "thought_tokens": 6494,
+          "cost_usd": 0.197574,
+          "sig": "ed55da456a2249e293b1346a1a93b3e85a4e49ca3fab9b6f2ac29721e3f7dca4"
+        }
+      }
+    },
+    {
+      "nodeId": "gate",
+      "updates": {
+        "state": "done",
+        "caption": "toy plan: 2D saddle-plateau cyclical LR trajectories",
+        "input": {
+          "title": "Cyclical Learning Rates for Training Neural Networks",
+          "one_line_mechanism": "Cyclically varying the SGD learning rate in a triangular wave between base_lr and max_lr rapidly traverses flat saddle-point plateaus while settling into narrow minima, simplified from deep image-classification networks to a 2D non-convex saddle-plateau loss surface with a side-by-side fixed-LR baseline."
+        },
+        "output": {
+          "simulatable": true,
+          "toy_plan": "2D saddle-plateau cyclical LR trajectories",
+          "reason": "The paper's core mechanism is an explicit iteration-indexed triangular learning rate schedule for SGD whose key effect\u2014rapidly traversing low-gradient saddle plateaus without diverging in high-curvature directions\u2014is faithfully captured on a 2D non-convex loss surface within a few hundred steps.",
+          "closest_toy_mechanism": "2D SGD trajectory on an anisotropic saddle-plateau loss surface comparing triangular/triangular2 cyclical learning rates against a fixed base learning rate."
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "not_simulatable",
+      "updates": {
+        "state": "skipped",
+        "caption": "skipped (simulatable)",
+        "input": {
+          "simulatable": true,
+          "toy_plan": "2D saddle-plateau cyclical LR trajectories",
+          "reason": "The paper's core mechanism is an explicit iteration-indexed triangular learning rate schedule for SGD whose key effect\u2014rapidly traversing low-gradient saddle plateaus without diverging in high-curvature directions\u2014is faithfully captured on a 2D non-convex loss surface within a few hundred steps.",
+          "closest_toy_mechanism": "2D SGD trajectory on an anisotropic saddle-plateau loss surface comparing triangular/triangular2 cyclical learning rates against a fixed base learning rate."
+        },
+        "output": null,
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "write_code",
+      "updates": {
+        "state": "done",
+        "caption": "neon \u00b7 125.5 s \u00b7 $0.26 \u00b7 310 lines",
+        "input": {
+          "title": "Cyclical Learning Rates for Training Neural Networks",
+          "one_line_mechanism": "Cyclically varying the SGD learning rate in a triangular wave between base_lr and max_lr rapidly traverses flat saddle-point plateaus while settling into narrow minima, simplified from deep image-classification networks to a 2D non-convex saddle-plateau loss surface with a side-by-side fixed-LR baseline.",
+          "gate": {
+            "simulatable": true,
+            "toy_plan": "2D saddle-plateau cyclical LR trajectories",
+            "reason": "The paper's core mechanism is an explicit iteration-indexed triangular learning rate schedule for SGD whose key effect\u2014rapidly traversing low-gradient saddle plateaus without diverging in high-curvature directions\u2014is faithfully captured on a 2D non-convex loss surface within a few hundred steps.",
+            "closest_toy_mechanism": "2D SGD trajectory on an anisotropic saddle-plateau loss surface comparing triangular/triangular2 cyclical learning rates against a fixed base learning rate."
+          },
+          "state_variables": [
+            {
+              "name": "theta_x",
+              "meaning": "Parameter coordinate of the CLR-trained SGD particle along the non-convex saddle-plateau axis."
+            },
+            {
+              "name": "theta_y",
+              "meaning": "Parameter coordinate of the CLR-trained SGD particle along the high-curvature transverse valley axis."
+            },
+            {
+              "name": "iter",
+              "meaning": "Current SGD training iteration counter t."
+            },
+            {
+              "name": "current_lr",
+              "meaning": "Active learning rate epsilon_t computed by the cyclical triangular schedule at iteration t."
+            },
+            {
+              "name": "baseline_x",
+              "meaning": "X-coordinate of a parallel reference SGD particle trained with a constant fixed learning rate equal to base_lr."
+            },
+            {
+              "name": "baseline_y",
+              "meaning": "Y-coordinate of a parallel reference SGD particle trained with a constant fixed learning rate equal to base_lr."
+            }
+          ],
+          "parameters": [
+            {
+              "name": "base_lr",
+              "symbol": "base_lr",
+              "default": 0.01,
+              "min": 0.002,
+              "max": 0.1,
+              "step": 0.002,
+              "meaning": "Minimum (lower bound) learning rate of the cyclical schedule and constant learning rate of the fixed baseline.",
+              "paper_ref": "p.2, \u00a73.1 / Fig.2"
+            },
+            {
+              "name": "max_lr",
+              "symbol": "max_lr",
+              "default": 0.22,
+              "min": 0.002,
+              "max": 0.5,
+              "step": 0.002,
+              "meaning": "Maximum (upper bound) learning rate reached at the peak of the first triangular cycle.",
+              "paper_ref": "p.2, \u00a73.1 / Fig.2"
+            },
+            {
+              "name": "stepsize",
+              "symbol": "stepsize",
+              "default": 40,
+              "min": 10,
+              "max": 120,
+              "step": 5,
+              "meaning": "Number of SGD iterations in half a cycle (full cycle length is 2 * stepsize).",
+              "paper_ref": "p.3, \u00a73.1 / \u00a73.2"
+            },
+            {
+              "name": "cycle_decay",
+              "symbol": "decay",
+              "default": 0.5,
+              "min": 0.25,
+              "max": 1,
+              "step": 0.05,
+              "meaning": "Multiplicative decay applied to (max_lr - base_lr) after each full cycle (1.0 recovers triangular; 0.5 recovers triangular2).",
+              "paper_ref": "p.3, \u00a73.1 / App.A"
+            },
+            {
+              "name": "valley_curvature",
+              "symbol": "kappa_y",
+              "default": 4,
+              "min": 1,
+              "max": 8,
+              "step": 0.5,
+              "meaning": "Transverse curvature coefficient of the 2D valley (Hessian L_yy = 2 * kappa_y), setting the upper stability limit for large learning rates.",
+              "paper_ref": "p.2, \u00a73.1"
+            }
+          ],
+          "update_rules": [
+            {
+              "description": "Compute the cyclical triangular / triangular2 learning rate for the current iteration.",
+              "pseudo_code": "cycle = floor(1 + iter / (2 * stepsize)); x_phase = abs(iter / stepsize - 2 * cycle + 1); amp = (max_lr - base_lr) * (cycle_decay ** (cycle - 1)); current_lr = base_lr + amp * max(0, 1 - x_phase)",
+              "paper_ref": "p.3, \u00a73.1 / App.A"
+            },
+            {
+              "description": "Evaluate the gradient of the 2D saddle-plateau loss L(x, y) = 0.25*(x^2 - 1)^2 - 0.42*x + valley_curvature*y^2 + 0.4574 and apply the CLR SGD parameter update.",
+              "pseudo_code": "gx = theta_x * (theta_x^2 - 1) - 0.42; gy = 2 * valley_curvature * theta_y; theta_x = theta_x - current_lr * gx; theta_y = theta_y - current_lr * gy",
+              "paper_ref": "p.1, \u00a71 / p.3, \u00a73.1"
+            },
+            {
+              "description": "Update the fixed-LR baseline particle from the same initial state (-1.1, 0.3) using constant base_lr and advance the iteration counter.",
+              "pseudo_code": "bgx = baseline_x * (baseline_x^2 - 1) - 0.42; bgy = 2 * valley_curvature * baseline_y; baseline_x = baseline_x - base_lr * bgx; baseline_y = baseline_y - base_lr * bgy; iter = iter + 1",
+              "paper_ref": "p.1, \u00a71 / p.4, Table 1"
+            }
+          ],
+          "metrics": [
+            {
+              "name": "loss",
+              "meaning": "Current value of the 2D non-convex saddle-plateau loss L(theta_x, theta_y) for the CLR trajectory."
+            },
+            {
+              "name": "current_lr",
+              "meaning": "Instantaneous cyclical learning rate epsilon_t applied at the current step."
+            },
+            {
+              "name": "baseline_loss",
+              "meaning": "Current 2D loss L(baseline_x, baseline_y) of the fixed base_lr reference trajectory."
+            }
+          ],
+          "claims": [
+            {
+              "id": "C1",
+              "statement": "Cycling the learning rate between base_lr and max_lr enables SGD to traverse the flat saddle plateau rapidly and reach low loss within 3 cycles.",
+              "paper_ref": "p.3, \u00a73.1 / Fig.1",
+              "test": {
+                "param_overrides": {
+                  "base_lr": 0.01,
+                  "max_lr": 0.22,
+                  "stepsize": 40,
+                  "cycle_decay": 0.5
+                },
+                "steps": 240,
+                "metric": "loss",
+                "check": {
+                  "op": "lt",
+                  "value": 0.05
+                }
+              }
+            },
+            {
+              "id": "C2",
+              "statement": "Keeping a small fixed learning rate (max_lr equal to base_lr) causes SGD to crawl across the low-gradient saddle plateau and remain at high loss after the same number of iterations.",
+              "paper_ref": "p.1, \u00a71 / p.3, \u00a73.1",
+              "test": {
+                "param_overrides": {
+                  "base_lr": 0.01,
+                  "max_lr": 0.01,
+                  "stepsize": 40
+                },
+                "steps": 240,
+                "metric": "loss",
+                "check": {
+                  "op": "gt",
+                  "value": 0.5
+                }
+              }
+            },
+            {
+              "id": "C3",
+              "statement": "Halving the learning rate amplitude each cycle (triangular2 policy, cycle_decay = 0.5) over 4 cycles allows the trajectory to settle smoothly into the minimum.",
+              "paper_ref": "p.3, \u00a73.1 / \u00a73.2",
+              "test": {
+                "param_overrides": {
+                  "base_lr": 0.01,
+                  "max_lr": 0.22,
+                  "stepsize": 40,
+                  "cycle_decay": 0.5
+                },
+                "steps": 320,
+                "metric": "loss",
+                "check": {
+                  "op": "converges",
+                  "value": null
+                }
+              }
+            },
+            {
+              "id": "C4",
+              "statement": "Setting max_lr above the curvature stability boundary causes the high-LR phase to destabilize training and diverge.",
+              "paper_ref": "p.1, \u00a71 / p.3, \u00a73.3",
+              "test": {
+                "param_overrides": {
+                  "base_lr": 0.01,
+                  "max_lr": 0.45,
+                  "stepsize": 40,
+                  "cycle_decay": 1
+                },
+                "steps": 160,
+                "metric": "loss",
+                "check": {
+                  "op": "gt",
+                  "value": 10
+                }
+              }
+            }
+          ]
+        },
+        "output": "function createSim(params, rand) {\n  const p = params || {};\n  const base_lr = Number(p.base_lr ?? 0.01);\n  const max_lr = Number(p.max_lr ?? 0.22);\n  const stepsize = Math.max(1, Number(p.stepsize ?? 40.0));\n  const cycle_decay = Number(p.cycle_decay ?? 0.5);\n  const valley_curvature = Number(p.valley_curvature ?? 4.0);\n\n  const SIGMA_G = 0.002;\n  const QUARTIC_Y = 0.05;\n  const MAX_HIST = 240;\n  const CLAMP = 1e4;\n\n  let theta_x = -1.1;\n  let theta_y = 0.3;\n  let baseline_x = -1.1;\n  let baseline_y = 0.3;\n  let iter = 0;\n  let current_lr = base_lr;\n  let diverged = false;\n\n  function calcLoss(x, y) {\n    const t = x * x - 1;\n    const val = 0.25 * t * t - 0.42 * x + valley_curvature * y * y + QUARTIC_Y * y * y * y * y + 0.4574;\n    return Number.isFinite(val) ? Math.max(0, val) : 1e12;\n  }\n\n  function randn() {\n    const u1 = Math.max(1e-12, rand());\n    const u2 = rand();\n    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);\n  }\n\n  function computeLr(t) {\n    const cycle = Math.floor(1 + t / (2 * stepsize));\n    const x_phase = Math.abs(t / stepsize - 2 * cycle + 1);\n    const amp = (max_lr - base_lr) * Math.pow(cycle_decay, cycle - 1);\n    return base_lr + amp * Math.max(0, 1 - x_phase);\n  }\n\n  const initLoss = calcLoss(theta_x, theta_y);\n  const clrPath = [[theta_x, theta_y]];\n  const basePath = [[baseline_x, baseline_y]];\n  const lrHist = [current_lr];\n  const lossHist = [initLoss];\n  const baseLossHist = [initLoss];\n\n  function pushCap(arr, item) {\n    arr.push(item);\n    if (arr.length > MAX_HIST) arr.shift();\n  }\n\n  function step() {\n    current_lr = computeLr(iter);\n    const zx = randn();\n    const zy = randn();\n\n    if (!diverged) {\n      const gx = theta_x * (theta_x * theta_x - 1) - 0.42 + SIGMA_G * zx;\n      const gy = 2 * valley_curvature * theta_y + 4 * QUARTIC_Y * theta_y * theta_y * theta_y + SIGMA_G * zy;\n      const nx = theta_x - current_lr * gx;\n      const ny = theta_y - current_lr * gy;\n      if (!Number.isFinite(nx) || !Number.isFinite(ny) || Math.abs(nx) > CLAMP || Math.abs(ny) > CLAMP) {\n        diverged = true;\n        theta_x = Math.max(-CLAMP, Math.min(CLAMP, Number.isFinite(nx) ? nx : CLAMP));\n        theta_y = Math.max(-CLAMP, Math.min(CLAMP, Number.isFinite(ny) ? ny : CLAMP));\n      } else {\n        theta_x = nx;\n        theta_y = ny;\n      }\n    }\n\n    const bgx = baseline_x * (baseline_x * baseline_x - 1) - 0.42 + SIGMA_G * zx;\n    const bgy = 2 * valley_curvature * baseline_y + 4 * QUARTIC_Y * baseline_y * baseline_y * baseline_y + SIGMA_G * zy;\n    const bnx = baseline_x - base_lr * bgx;\n    const bny = baseline_y - base_lr * bgy;\n    if (Number.isFinite(bnx) && Number.isFinite(bny)) {\n      baseline_x = Math.max(-CLAMP, Math.min(CLAMP, bnx));\n      baseline_y = Math.max(-CLAMP, Math.min(CLAMP, bny));\n    }\n\n    iter += 1;\n    const loss = calcLoss(theta_x, theta_y);\n    const bLoss = calcLoss(baseline_x, baseline_y);\n\n    pushCap(clrPath, [theta_x, theta_y]);\n    pushCap(basePath, [baseline_x, baseline_y]);\n    pushCap(lrHist, current_lr);\n    pushCap(lossHist, loss);\n    pushCap(baseLossHist, bLoss);\n  }\n\n  function getMetrics() {\n    return {\n      loss: calcLoss(theta_x, theta_y),\n      current_lr: current_lr,\n      baseline_loss: calcLoss(baseline_x, baseline_y)\n    };\n  }\n\n  function getState() {\n    return {\n      theta_x, theta_y, baseline_x, baseline_y,\n      iter, current_lr, diverged,\n      loss: calcLoss(theta_x, theta_y),\n      baseline_loss: calcLoss(baseline_x, baseline_y),\n      base_lr, max_lr, stepsize, cycle_decay, valley_curvature,\n      clrPath: clrPath.map(pt => [pt[0], pt[1]]),\n      basePath: basePath.map(pt => [pt[0], pt[1]]),\n      lrHist: lrHist.slice(),\n      lossHist: lossHist.slice(),\n      baseLossHist: baseLossHist.slice()\n    };\n  }\n\n  return { step, getMetrics, getState };\n}\n\nfunction render(ctx, width, height, state) {\n  ctx.fillStyle = '#070b12';\n  ctx.fillRect(0, 0, width, height);\n  if (!state) return;\n\n  const pad = 16;\n  const leftW = Math.max(120, Math.floor(width * 0.58) - pad * 1.5);\n  const rightX = pad + leftW + pad;\n  const rightW = Math.max(100, width - rightX - pad);\n  const panelH = Math.max(100, height - pad * 2);\n\n  // Left panel: 2D loss surface\n  const xMin = -1.5, xMax = 1.6, yMin = -0.65, yMax = 0.65;\n  const toX = x => pad + ((x - xMin) / (xMax - xMin)) * leftW;\n  const toY = y => pad + panelH - ((y - yMin) / (yMax - yMin)) * panelH;\n\n  const cols = 48, rows = 32;\n  const cw = leftW / cols, ch = panelH / rows;\n  const ky = state.valley_curvature || 4.0;\n  for (let i = 0; i < cols; i++) {\n    const x = xMin + ((i + 0.5) / cols) * (xMax - xMin);\n    const t = x * x - 1;\n    const lx = 0.25 * t * t - 0.42 * x + 0.4574;\n    for (let j = 0; j < rows; j++) {\n      const y = yMax - ((j + 0.5) / rows) * (yMax - yMin);\n      const L = Math.max(0, lx + ky * y * y);\n      const v = Math.min(1, Math.log1p(L * 2.5) / 2.6);\n      const r = Math.floor(12 + v * 36);\n      const g = Math.floor(20 + (1 - v) * 38 + v * 14);\n      const b = Math.floor(42 + (1 - v) * 48 + v * 30);\n      ctx.fillStyle = `rgb(${r},${g},${b})`;\n      ctx.fillRect(pad + i * cw, pad + j * ch, cw + 0.8, ch + 0.8);\n    }\n  }\n\n  // Saddle plateau highlight band\n  ctx.fillStyle = 'rgba(245, 158, 11, 0.09)';\n  ctx.fillRect(toX(-0.8), pad, toX(-0.35) - toX(-0.8), panelH);\n\n  // Axes & border\n  ctx.strokeStyle = '#1e293b';\n  ctx.lineWidth = 1;\n  ctx.strokeRect(pad, pad, leftW, panelH);\n  ctx.beginPath();\n  ctx.moveTo(pad, toY(0));\n  ctx.lineTo(pad + leftW, toY(0));\n  ctx.stroke();\n\n  // Global minimum marker\n  const minX = toX(1.166), minY = toY(0);\n  ctx.strokeStyle = '#22c55e';\n  ctx.lineWidth = 2;\n  ctx.beginPath();\n  ctx.arc(minX, minY, 6, 0, Math.PI * 2);\n  ctx.stroke();\n  ctx.fillStyle = '#22c55e';\n  ctx.font = '11px monospace';\n  ctx.fillText('Min', minX - 10, minY - 11);\n  ctx.fillStyle = '#f59e0b';\n  ctx.fillText('Saddle Plateau', toX(-0.78), pad + panelH - 10);\n\n  function drawPath(path, color) {\n    if (!path || path.length < 2) return;\n    ctx.strokeStyle = color;\n    ctx.lineWidth = 2;\n    ctx.beginPath();\n    for (let i = 0; i < path.length; i++) {\n      const px = Math.max(pad, Math.min(pad + leftW, toX(path[i][0])));\n      const py = Math.max(pad, Math.min(pad + panelH, toY(path[i][1])));\n      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);\n    }\n    ctx.stroke();\n  }\n\n  drawPath(state.basePath, '#f59e0b');\n  drawPath(state.clrPath, state.diverged ? '#f472b6' : '#38bdf8');\n\n  // Particles\n  const bx = Math.max(pad, Math.min(pad + leftW, toX(state.baseline_x)));\n  const by = Math.max(pad, Math.min(pad + panelH, toY(state.baseline_y)));\n  ctx.fillStyle = '#f59e0b';\n  ctx.beginPath();\n  ctx.arc(bx, by, 5, 0, Math.PI * 2);\n  ctx.fill();\n\n  const cx = Math.max(pad, Math.min(pad + leftW, toX(state.theta_x)));\n  const cy = Math.max(pad, Math.min(pad + panelH, toY(state.theta_y)));\n  ctx.fillStyle = state.diverged ? '#f472b6' : '#38bdf8';\n  ctx.beginPath();\n  ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);\n  ctx.fill();\n\n  // Right top panel: LR schedule\n  const subH = Math.floor((panelH - pad) / 2);\n  const topY = pad;\n  const botY = pad + subH + pad;\n\n  function drawBox(x, y, w, h, title) {\n    ctx.fillStyle = '#0c1322';\n    ctx.fillRect(x, y, w, h);\n    ctx.strokeStyle = '#1e293b';\n    ctx.lineWidth = 1;\n    ctx.strokeRect(x, y, w, h);\n    ctx.fillStyle = '#e2e8f0';\n    ctx.font = 'bold 11px monospace';\n    ctx.fillText(title, x + 8, y + 16);\n  }\n\n  drawBox(rightX, topY, rightW, subH, 'Learning Rate Schedule (CLR)');\n  const stabLr = 1 / Math.max(0.5, ky);\n  const lrMaxScale = Math.max(state.max_lr * 1.15, stabLr * 1.15, 0.05);\n  const lrPlotY = v => topY + subH - 12 - (Math.min(lrMaxScale, Math.max(0, v)) / lrMaxScale) * (subH - 34);\n\n  // Stability limit line\n  ctx.setLineDash([4, 4]);\n  ctx.strokeStyle = '#f472b6';\n  ctx.beginPath();\n  ctx.moveTo(rightX + 6, lrPlotY(stabLr));\n  ctx.lineTo(rightX + rightW - 6, lrPlotY(stabLr));\n  ctx.stroke();\n  ctx.setLineDash([]);\n  ctx.fillStyle = '#f472b6';\n  ctx.font = '10px monospace';\n  ctx.fillText('stability ' + stabLr.toFixed(2), rightX + rightW - 92, lrPlotY(stabLr) - 4);\n\n  // Base LR line\n  ctx.strokeStyle = 'rgba(245,158,11,0.5)';\n  ctx.beginPath();\n  ctx.moveTo(rightX + 6, lrPlotY(state.base_lr));\n  ctx.lineTo(rightX + rightW - 6, lrPlotY(state.base_lr));\n  ctx.stroke();\n\n  // CLR curve\n  const lrH = state.lrHist || [];\n  if (lrH.length > 1) {\n    ctx.strokeStyle = '#38bdf8';\n    ctx.lineWidth = 2;\n    ctx.beginPath();\n    for (let i = 0; i < lrH.length; i++) {\n      const px = rightX + 8 + (i / Math.max(1, lrH.length - 1)) * (rightW - 16);\n      const py = lrPlotY(lrH[i]);\n      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);\n    }\n    ctx.stroke();\n  }\n\n  // Right bottom panel: Loss comparison\n  drawBox(rightX, botY, rightW, subH, 'Loss: CLR (cyan) vs Fixed (amber)');\n  const lH = state.lossHist || [];\n  const bH = state.baseLossHist || [];\n  const lossPlotY = v => {\n    const lv = Math.log10(Math.max(1e-4, Math.min(100, v)));\n    const norm = (lv - (-4)) / (2 - (-4));\n    return botY + subH - 12 - Math.max(0, Math.min(1, norm)) * (subH - 34);\n  };\n\n  function drawSeries(arr, color) {\n    if (arr.length < 2) return;\n    ctx.strokeStyle = color;\n    ctx.lineWidth = 2;\n    ctx.beginPath();\n    for (let i = 0; i < arr.length; i++) {\n      const px = rightX + 8 + (i / Math.max(1, arr.length - 1)) * (rightW - 16);\n      const py = lossPlotY(arr[i]);\n      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);\n    }\n    ctx.stroke();\n  }\n  drawSeries(bH, '#f59e0b');\n  drawSeries(lH, state.diverged ? '#f472b6' : '#38bdf8');\n\n  // Compact Top-Left HUD\n  ctx.fillStyle = 'rgba(7, 11, 18, 0.84)';\n  ctx.fillRect(pad + 8, pad + 8, 178, 86);\n  ctx.strokeStyle = '#334155';\n  ctx.lineWidth = 1;\n  ctx.strokeRect(pad + 8, pad + 8, 178, 86);\n  ctx.font = '11px monospace';\n  ctx.fillStyle = '#e2e8f0';\n  ctx.fillText('Iter: ' + state.iter, pad + 16, pad + 26);\n  ctx.fillStyle = '#38bdf8';\n  ctx.fillText('LR:   ' + state.current_lr.toFixed(4), pad + 16, pad + 42);\n  ctx.fillStyle = state.diverged ? '#f472b6' : '#22c55e';\n  const lossStr = state.loss > 999 ? state.loss.toExponential(1) : state.loss.toFixed(4);\n  ctx.fillText('CLR L:  ' + lossStr, pad + 16, pad + 58);\n  ctx.fillStyle = '#f59e0b';\n  ctx.fillText('Base L: ' + state.baseline_loss.toFixed(4), pad + 16, pad + 74);\n  if (state.diverged) {\n    ctx.fillStyle = '#f472b6';\n    ctx.fillText('STATUS: DIVERGED', pad + 16, pad + 88);\n  }\n}",
+        "meta": {
+          "stage": "write_code",
+          "model": "gemini-4-neon",
+          "fell_back": false,
+          "ms": 125479,
+          "fallback_from": null,
+          "input_tokens": 3463,
+          "output_tokens": 4590,
+          "thought_tokens": 12334,
+          "cost_usd": 0.264249,
+          "sig": "bf7e969ded135277a31925678d2d0606bc851140d7b8982a783e5f803990ac5c"
+        }
+      }
+    },
+    {
+      "nodeId": "sandbox",
+      "updates": {
+        "state": "done",
+        "caption": "ok \u00b7 0.02 ms/step \u00b7 160 nums",
+        "input": {
+          "seed": 42,
+          "params": {
+            "base_lr": 0.01,
+            "max_lr": 0.22,
+            "stepsize": 40,
+            "cycle_decay": 0.5,
+            "valley_curvature": 4
+          },
+          "code_lines": 310
+        },
+        "output": {
+          "ok": true,
+          "avgStepMs": 0.02,
+          "maxStepMs": 0.3,
+          "stateNumbers": 160,
+          "tooSlow": false,
+          "stateTooBig": false
+        },
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "verify",
+      "updates": {
+        "state": "done",
+        "caption": "4/4 claims pass",
+        "input": [
+          {
+            "id": "C1",
+            "metric": "loss",
+            "check": {
+              "op": "lt",
+              "value": 0.05
+            },
+            "steps": 240
+          },
+          {
+            "id": "C2",
+            "metric": "loss",
+            "check": {
+              "op": "gt",
+              "value": 0.5
+            },
+            "steps": 240
+          },
+          {
+            "id": "C3",
+            "metric": "loss",
+            "check": {
+              "op": "converges",
+              "value": null
+            },
+            "steps": 320
+          },
+          {
+            "id": "C4",
+            "metric": "loss",
+            "check": {
+              "op": "gt",
+              "value": 10
+            },
+            "steps": 160
+          }
+        ],
+        "output": [
+          {
+            "claim_id": "C1",
+            "statement": "Cycling the learning rate between base_lr and max_lr enables SGD to traverse the flat saddle plateau rapidly and reach low loss within 3 cycles.",
+            "paper_ref": "p.3, \u00a73.1 / Fig.1",
+            "metric": "loss",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0.0021,
+            "measured": "final loss = 4.27e-8",
+            "expected": "< 0.05",
+            "summary": "final loss 4.27e-8 < 0.05"
+          },
+          {
+            "claim_id": "C2",
+            "statement": "Keeping a small fixed learning rate (max_lr equal to base_lr) causes SGD to crawl across the low-gradient saddle plateau and remain at high loss after the same number of iterations.",
+            "paper_ref": "p.1, \u00a71 / p.3, \u00a73.1",
+            "metric": "loss",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0.0033,
+            "measured": "final loss = 0.8156",
+            "expected": "> 0.5",
+            "summary": "final loss 0.8156 > 0.5"
+          },
+          {
+            "claim_id": "C3",
+            "statement": "Halving the learning rate amplitude each cycle (triangular2 policy, cycle_decay = 0.5) over 4 cycles allows the trajectory to settle smoothly into the minimum.",
+            "paper_ref": "p.3, \u00a73.1 / \u00a73.2",
+            "metric": "loss",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0.0009,
+            "measured": "tail spread 1.22e-7 (0.0% of total 1.2311)",
+            "expected": "tail spread < 5% of total",
+            "summary": "loss tail spread 0.0% < 5%"
+          },
+          {
+            "claim_id": "C4",
+            "statement": "Setting max_lr above the curvature stability boundary causes the high-LR phase to destabilize training and diverge.",
+            "paper_ref": "p.1, \u00a71 / p.3, \u00a73.3",
+            "metric": "loss",
+            "passed": true,
+            "tooSlow": false,
+            "avgStepMs": 0,
+            "measured": "final loss = 5.00e+14",
+            "expected": "> 10",
+            "summary": "final loss 5.00e+14 > 10"
+          }
+        ],
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "repair",
+      "repairRound": 0,
+      "updates": {
+        "state": "skipped",
+        "caption": "repair 0/2 \u00b7 not needed",
+        "input": null,
+        "output": null,
+        "meta": null
+      }
+    },
+    {
+      "nodeId": "ready",
+      "updates": {
+        "state": "done",
+        "caption": "4/4 claims pass",
+        "input": {
+          "rounds": 0
+        },
+        "output": {
+          "status": "ready",
+          "verification": [
+            {
+              "claim_id": "C1",
+              "statement": "Cycling the learning rate between base_lr and max_lr enables SGD to traverse the flat saddle plateau rapidly and reach low loss within 3 cycles.",
+              "paper_ref": "p.3, \u00a73.1 / Fig.1",
+              "metric": "loss",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0.0021,
+              "measured": "final loss = 4.27e-8",
+              "expected": "< 0.05",
+              "summary": "final loss 4.27e-8 < 0.05"
+            },
+            {
+              "claim_id": "C2",
+              "statement": "Keeping a small fixed learning rate (max_lr equal to base_lr) causes SGD to crawl across the low-gradient saddle plateau and remain at high loss after the same number of iterations.",
+              "paper_ref": "p.1, \u00a71 / p.3, \u00a73.1",
+              "metric": "loss",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0.0033,
+              "measured": "final loss = 0.8156",
+              "expected": "> 0.5",
+              "summary": "final loss 0.8156 > 0.5"
+            },
+            {
+              "claim_id": "C3",
+              "statement": "Halving the learning rate amplitude each cycle (triangular2 policy, cycle_decay = 0.5) over 4 cycles allows the trajectory to settle smoothly into the minimum.",
+              "paper_ref": "p.3, \u00a73.1 / \u00a73.2",
+              "metric": "loss",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0.0009,
+              "measured": "tail spread 1.22e-7 (0.0% of total 1.2311)",
+              "expected": "tail spread < 5% of total",
+              "summary": "loss tail spread 0.0% < 5%"
+            },
+            {
+              "claim_id": "C4",
+              "statement": "Setting max_lr above the curvature stability boundary causes the high-LR phase to destabilize training and diverge.",
+              "paper_ref": "p.1, \u00a71 / p.3, \u00a73.3",
+              "metric": "loss",
+              "passed": true,
+              "tooSlow": false,
+              "avgStepMs": 0,
+              "measured": "final loss = 5.00e+14",
+              "expected": "> 10",
+              "summary": "final loss 5.00e+14 > 10"
+            }
+          ]
+        },
+        "meta": null
+      }
+    }
+  ],
+  "budget": {
+    "ok": true,
+    "avgStepMs": 0.02,
+    "maxStepMs": 0.3,
+    "stateNumbers": 160,
+    "tooSlow": false,
+    "stateTooBig": false
+  },
+  "total_cost_usd": 0.461823,
+  "saved_at": "2026-12-05T04:07:06.974777+00:00"
+}
