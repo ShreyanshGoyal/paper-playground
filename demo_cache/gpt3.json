@@ -161,14 +161,7 @@
       }
     }
   ],
-  "budget": {
-    "ok": true,
-    "avgStepMs": 0.03,
-    "maxStepMs": 0.1,
-    "stateNumbers": 245,
-    "tooSlow": false,
-    "stateTooBig": false
-  },
+  "budget": null,
   "total_cost_usd": 0.356814,
   "saved_at": "2026-12-05T04:10:07.641738+00:00"
 }

@@ -11,7 +11,7 @@
     <div class="brand-block">
       <div class="brand-row">
         <h1>Paper-to-Playground</h1>
-        <span class="tag">M4 · Demo Ready</span>
+        <span class="tag">Interactive Paper Verifier</span>
       </div>
       <p class="pitch">
         Don't read the paper. Play with it, and see the app prove the simulation matches the paper.
@@ -50,6 +50,9 @@
       </button>
       <button class="btn btn-chip example-btn" type="button" data-key="gpt3" data-arxiv="https://arxiv.org/abs/2005.14165">
         GPT-3 Gate Demo (2005.14165)
+      </button>
+      <button class="btn btn-chip example-btn" type="button" data-key="attention" data-arxiv="https://arxiv.org/abs/1706.03762">
+        Attention (self-repaired)
       </button>
     </div>
     <div id="my-papers-row" class="my-papers-row hidden"></div>
@@ -107,7 +110,7 @@
               <span class="gemini-badge">✦ Gemini</span>
               <span class="node-status-icon" aria-hidden="true">○</span>
             </div>
-            <div class="node-caption">pending (M2)</div>
+            <div class="node-caption">awaiting gate</div>
           </button>
 
           <button type="button" class="pipe-node state-idle" data-node="sandbox" style="grid-column: 5; grid-row: 1;">
@@ -115,7 +118,7 @@
               <span class="node-title">5. Sandbox + budget</span>
               <span class="node-status-icon" aria-hidden="true">○</span>
             </div>
-            <div class="node-caption">pending (M2)</div>
+            <div class="node-caption">awaiting code</div>
           </button>
 
           <button type="button" class="pipe-node state-idle" data-node="verify" style="grid-column: 6; grid-row: 1;">
@@ -123,7 +126,7 @@
               <span class="node-title">6. Verify (seed 42)</span>
               <span class="node-status-icon" aria-hidden="true">○</span>
             </div>
-            <div class="node-caption">pending (M3)</div>
+            <div class="node-caption">awaiting sandbox</div>
           </button>
 
           <button type="button" class="pipe-node state-idle" data-node="ready" style="grid-column: 7; grid-row: 1;">
@@ -186,7 +189,7 @@
           <span class="badge-muted">Seed 42</span>
         </div>
         <div id="claims-list" class="empty-state">
-          2–4 testable paper claims will be checked headlessly against the generated simulation (M3).
+          2–4 testable paper claims will be checked headlessly against the generated simulation.
         </div>
       </div>
 
@@ -213,8 +216,8 @@
           <div class="stage-placeholder">
             <div class="placeholder-title">Sandboxed Simulation Canvas</div>
             <p>
-              Generated simulation code will execute inside a CSP-locked
-              <code>&lt;iframe sandbox="allow-scripts"&gt;</code> via <code>postMessage</code> (Milestone M2).
+              Generated simulation code executes inside a CSP-locked
+              <code>&lt;iframe sandbox="allow-scripts"&gt;</code> via <code>postMessage</code>.
             </p>
           </div>
         </div>

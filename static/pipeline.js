@@ -10,9 +10,9 @@
     extract_spec: { title: "2. Extract spec", gemini: true, defaultCaption: "awaiting paper" },
     gate: { title: "3. Toy-scale gate?", gemini: false, defaultCaption: "simulatable check" },
     not_simulatable: { title: "Stop: not toy-scale", gemini: false, defaultCaption: "closest toy mechanism" },
-    write_code: { title: "4. Write sim code", gemini: true, defaultCaption: "pending (M2)" },
-    sandbox: { title: "5. Sandbox + budget", gemini: false, defaultCaption: "pending (M2)" },
-    verify: { title: "6. Verify (seed 42)", gemini: false, defaultCaption: "pending (M3)" },
+    write_code: { title: "4. Write sim code", gemini: true, defaultCaption: "awaiting gate" },
+    sandbox: { title: "5. Sandbox + budget", gemini: false, defaultCaption: "awaiting code" },
+    verify: { title: "6. Verify (seed 42)", gemini: false, defaultCaption: "awaiting sandbox" },
     repair: { title: "7. Repair sim", gemini: true, defaultCaption: "repair 0/2 · standby" },
     ready: { title: "8. Playground ready", gemini: false, defaultCaption: "awaiting verify" },
   };

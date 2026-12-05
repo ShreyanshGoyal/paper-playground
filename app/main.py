@@ -72,6 +72,9 @@ DEMO_CACHE_ALIASES = {
     "gpt3": "gpt3",
     "2005.14165": "gpt3",
     "arxiv-2005.14165": "gpt3",
+    "attention": "attention",
+    "1706.03762": "attention",
+    "arxiv-1706.03762": "attention",
 }
 
 # In-memory caches & rate-limit state (stateless-safe per Cloud Run instance)

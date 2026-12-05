@@ -163,24 +163,82 @@
     canvasStageEl.appendChild(wrap);
   }
 
-  function resetSpecPanels(titleText, bodyText) {
+  function resetSpecPanels(titleText, bodyText, emptyMsg = "Not applicable — stopped at simulatability gate.") {
     paperTitleEl.textContent = titleText;
     paperTitleEl.classList.remove("muted");
     mechanismEl.textContent = bodyText;
     mechanismEl.classList.remove("muted");
     clearEl(paramsListEl);
     paramsListEl.classList.add("empty-state");
-    paramsListEl.textContent = "Not applicable — stopped at simulatability gate.";
+    paramsListEl.textContent = emptyMsg;
     clearEl(rulesListEl);
     rulesListEl.classList.add("empty-state");
-    rulesListEl.textContent = "No simulation rules generated.";
+    rulesListEl.textContent = emptyMsg;
     clearEl(claimsListEl);
     claimsListEl.classList.add("empty-state");
-    claimsListEl.textContent = "No claim checks run.";
+    claimsListEl.textContent = emptyMsg;
     clearEl(slidersListEl);
     slidersListEl.classList.add("empty-state");
-    slidersListEl.textContent = "No interactive parameters.";
+    slidersListEl.textContent = emptyMsg;
     state.sliderRefs = {};
+  }
+
+  function resetWorkspaceForNewRun(titleText = "Loading paper...", bodyText = "Preparing paper specification and simulation...") {
+    window.SandboxHost.pause();
+    setControlsEnabled(false);
+    setPlayingUI(false);
+    updateSeedLabel(42);
+    speedSelect.value = "1";
+    window.SandboxHost.setSpeed(1);
+    window.MetricsChart.setTargetStep(null);
+    window.MetricsChart.setMetricsList([]);
+
+    state.spec = null;
+    state.code = null;
+    state.specSig = null;
+    state.codeSig = null;
+    state.model = null;
+    state.params = {};
+    state.sliderRefs = {};
+    state.verification = [];
+    state.repairLog = [];
+    state.lastBudget = null;
+
+    resetSpecPanels(titleText, bodyText, "Waiting for current run...");
+    renderRepairLog([]);
+    resetStagePlaceholder(
+      "Sandboxed Simulation Canvas",
+      "Generated simulation code executes inside a CSP-locked <iframe sandbox=\"allow-scripts\"> via postMessage."
+    );
+  }
+
+  function getCurrentArxivId() {
+    if (state.paperKey && state.paperKey.startsWith("arxiv-")) {
+      return state.paperKey.slice(6).replace(/_/g, "/").replace(/v\d+$/i, "");
+    }
+    const url = state.arxivUrl || "";
+    const m = url.match(/arxiv\.org\/(?:abs|pdf|html)\/([0-9]{4}\.[0-9]{4,5})/i);
+    if (m) return m[1];
+    const mOld = url.match(/arxiv\.org\/(?:abs|pdf|html)\/([a-z\-]+(?:\.[A-Z]{2})?\/[0-9]{7})/i);
+    return mOld ? mOld[1] : "";
+  }
+
+  function createPaperRefEl(refText) {
+    const label = refText || "p.1";
+    const arxivId = getCurrentArxivId();
+    const pageMatch = String(label).match(/(?:^|[\s,(§;])p\.?\s*(\d+)/i) || String(label).match(/\bp(\d+)\b/i);
+    if (arxivId && pageMatch) {
+      const pageNum = pageMatch[1];
+      const a = document.createElement("a");
+      a.className = "paper-ref paper-ref-link";
+      a.textContent = label;
+      a.href = `https://arxiv.org/pdf/${arxivId}#page=${pageNum}`;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.title = `Open arXiv:${arxivId} PDF at page ${pageNum}`;
+      return a;
+    }
+    return elWithText("span", "paper-ref", label);
   }
 
   function getSpecDefaults(spec) {
@@ -247,7 +305,7 @@
       const top = elWithText("div", "item-top");
       const badgeIcon = res ? (res.passed ? "✅ " : "❌ ") : "";
       top.appendChild(elWithText("span", "item-title", `${badgeIcon}${c.id}: ${c.statement}`));
-      top.appendChild(elWithText("span", "paper-ref", c.paper_ref || "p.1"));
+      top.appendChild(createPaperRefEl(c.paper_ref || "p.1"));
       card.appendChild(top);
 
       const overridesStr = Object.entries(c.test?.param_overrides || {})
@@ -320,7 +378,7 @@
       const card = elWithText("div", "param-item");
       const top = elWithText("div", "item-top");
       top.appendChild(elWithText("span", "item-title", `${p.symbol} (${p.name}) = ${p.default}`));
-      top.appendChild(elWithText("span", "paper-ref", p.paper_ref || "p.1"));
+      top.appendChild(createPaperRefEl(p.paper_ref || "p.1"));
       card.appendChild(top);
       card.appendChild(elWithText("div", "item-meta", `${p.meaning} · range [${p.min}, ${p.max}]`));
       paramsListEl.appendChild(card);
@@ -332,7 +390,7 @@
       const card = elWithText("div", "rule-item");
       const top = elWithText("div", "item-top");
       top.appendChild(elWithText("span", "item-title", r.description));
-      top.appendChild(elWithText("span", "paper-ref", r.paper_ref || "p.1"));
+      top.appendChild(createPaperRefEl(r.paper_ref || "p.1"));
       card.appendChild(top);
       if (r.pseudo_code) {
         card.appendChild(elWithText("div", "rule-code", r.pseudo_code));
@@ -804,7 +862,41 @@
     state.repairLog = savedRun.repair_log || [];
 
     if (Array.isArray(savedRun.trace) && savedRun.trace.length) {
-      await pipe.replayTrace(savedRun.trace, 100);
+      const repairFailures = (savedRun.repair_log || []).filter((r) => !r.resolved);
+      if (repairFailures.length) {
+        const pre = savedRun.trace.filter(
+          (ev) => ev.nodeId !== "verify" && ev.nodeId !== "repair" && ev.nodeId !== "ready"
+        );
+        const repSteps = [];
+        repairFailures.forEach((rf, idx) => {
+          const rNum = rf.round || idx + 1;
+          repSteps.push({
+            nodeId: "verify",
+            repairRound: rNum,
+            updates: {
+              state: "failed",
+              caption: (rf.title || `Round ${rNum} failed`).slice(0, 44),
+            },
+          });
+          repSteps.push({
+            nodeId: "repair",
+            repairRound: rNum,
+            updates: {
+              state: "running",
+              caption: `repair ${rNum}/2 · self-repairing`,
+            },
+          });
+        });
+        const repairFinal = savedRun.trace.find((ev) => ev.nodeId === "repair");
+        const verifyFinal = savedRun.trace.find((ev) => ev.nodeId === "verify");
+        const readyFinal = savedRun.trace.find((ev) => ev.nodeId === "ready");
+        if (repairFinal) repSteps.push(repairFinal);
+        if (verifyFinal) repSteps.push(verifyFinal);
+        if (readyFinal) repSteps.push(readyFinal);
+        await pipe.replayTrace([...pre, ...repSteps], 110);
+      } else {
+        await pipe.replayTrace(savedRun.trace, 100);
+      }
     }
     pipe.setCostOverrideLabel("loaded from cache · $0.00");
 
@@ -887,7 +979,7 @@
       const data = await resp.json();
       const specModel = data.models?.spec || "unknown";
       const keyStatus = data.gemini_key_configured ? "key ok" : "no API key";
-      healthBadge.textContent = `Online · ${data.milestone} · ${specModel} (${keyStatus})`;
+      healthBadge.textContent = `Online · ${specModel} (${keyStatus})`;
       healthBadge.className = data.gemini_key_configured
         ? "status-pill status-ok"
         : "status-pill status-warn";
@@ -912,14 +1004,11 @@
     const inputSource = file ? { pdf_filename: file.name, size_bytes: file.size } : { arxiv_url: url };
 
     state.busy = true;
-    state.code = null;
-    state.specSig = null;
-    state.codeSig = null;
+    resetWorkspaceForNewRun();
     state.arxivUrl = file ? "" : url;
+    state.paperKey = null;
     runBtn.disabled = true;
     if (regenerateBtn) regenerateBtn.disabled = true;
-    setControlsEnabled(false);
-    setPlayingUI(false);
     hideBanner();
 
     pipe.reset();
@@ -1135,6 +1224,7 @@
       }
     } catch (err) {
       window.clearTimeout(transitionTimer);
+      resetWorkspaceForNewRun("Run Stopped", err.message);
       showBanner(`Pipeline failed: ${err.message}`, true);
     } finally {
       state.busy = false;
@@ -1146,10 +1236,10 @@
   async function loadFixture(name) {
     const pipe = window.PipelineDiagram;
     state.busy = true;
+    resetWorkspaceForNewRun();
+    state.arxivUrl = "";
     runBtn.disabled = true;
     if (regenerateBtn) regenerateBtn.disabled = true;
-    setControlsEnabled(false);
-    setPlayingUI(false);
     hideBanner();
     pipe.reset();
 
@@ -1218,6 +1308,7 @@
         );
       }
     } catch (err) {
+      resetWorkspaceForNewRun("Fixture Load Error", err.message);
       showBanner(`Fixture load failed: ${err.message}`, true);
     } finally {
       state.busy = false;
@@ -1307,11 +1398,11 @@
   async function runDemoExample(key, arxivUrl) {
     if (state.busy) return;
     state.busy = true;
+    resetWorkspaceForNewRun();
     state.arxivUrl = arxivUrl;
+    state.paperKey = null;
     runBtn.disabled = true;
     if (regenerateBtn) regenerateBtn.disabled = true;
-    setControlsEnabled(false);
-    setPlayingUI(false);
     hideBanner();
     window.PipelineDiagram.reset();
 

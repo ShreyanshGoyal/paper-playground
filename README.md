@@ -125,7 +125,6 @@ uvicorn app.main:app --reload --port 8080
 ```
 
 - Open `http://127.0.0.1:8080`
-- Instant zero-Gemini fixture mode: `http://127.0.0.1:8080/?fixture=adam`
 
 ## Deploy to Google Cloud Run
 

@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #0b0f17;
   --surface: #121926;
   --surface-alt: #182234;
@@ -501,6 +502,17 @@ select {
   padding: 1px 7px;
   border-radius: 999px;
   white-space: nowrap;
+}
+
+.paper-ref-link {
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.paper-ref-link:hover {
+  background: rgba(56, 189, 248, 0.25);
+  border-color: var(--accent);
 }
 
 .item-meta {
