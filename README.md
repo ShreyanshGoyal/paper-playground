@@ -52,7 +52,7 @@ Open `http://localhost:8080`.
 ## Deploy to Google Cloud Run
 
 ```bash
-gcloud config set project design-quote-504609
+gcloud config set project gdp-event-gqoa6u
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com secretmanager.googleapis.com artifactregistry.googleapis.com
 
 printf '%s' 'YOUR_GEMINI_API_KEY' | gcloud secrets create gemini-api-key --data-file=- --replication-policy="automatic"
