@@ -1,0 +1,202 @@
+{
+  "paper_key": "arxiv-1412.6980",
+  "spec": {
+    "title": "Adam: A Method for Stochastic Optimization",
+    "one_line_mechanism": "Adaptive first-order optimization using bias-corrected exponential moving averages of gradients and squared gradients, simplified from high-dimensional neural networks to a 2D stochastic anisotropic quadratic loss surface.",
+    "gate": {
+      "simulatable": true,
+      "toy_plan": "2D stochastic anisotropic loss optimization",
+      "reason": "Adam's element-wise moment updates, bias correction, and bounded step-size dynamics can be faithfully simulated on a 2D synthetic noisy loss surface within real-time browser compute limits.",
+      "closest_toy_mechanism": "2D anisotropic quadratic loss surface with additive Gaussian gradient noise comparing Adam's bias-corrected adaptive steps."
+    },
+    "state_variables": [
+      {
+        "name": "theta",
+        "meaning": "2D parameter vector (x, y) being optimized on the synthetic loss surface."
+      },
+      {
+        "name": "m",
+        "meaning": "Biased first moment vector (exponential moving average of gradients), initialized at (0, 0)."
+      },
+      {
+        "name": "v",
+        "meaning": "Biased second raw moment vector (exponential moving average of squared gradients), initialized at (0, 0)."
+      },
+      {
+        "name": "t",
+        "meaning": "Discrete optimization timestep counter."
+      },
+      {
+        "name": "loss_val",
+        "meaning": "Current scalar objective value f(theta) on the 2D anisotropic surface."
+      }
+    ],
+    "parameters": [
+      {
+        "name": "alpha",
+        "symbol": "\u03b1",
+        "default": 0.05,
+        "min": 0.001,
+        "max": 1.0,
+        "step": 0.001,
+        "meaning": "Stepsize hyperparameter setting the approximate upper bound on effective step magnitude.",
+        "paper_ref": "p.2, Alg.1"
+      },
+      {
+        "name": "beta1",
+        "symbol": "\u03b2\u2081",
+        "default": 0.9,
+        "min": 0.0,
+        "max": 0.99,
+        "step": 0.01,
+        "meaning": "Exponential decay rate for the first moment estimate.",
+        "paper_ref": "p.2, Alg.1"
+      },
+      {
+        "name": "beta2",
+        "symbol": "\u03b2\u2082",
+        "default": 0.999,
+        "min": 0.5,
+        "max": 0.9999,
+        "step": 0.0001,
+        "meaning": "Exponential decay rate for the second raw moment estimate.",
+        "paper_ref": "p.2, Alg.1"
+      },
+      {
+        "name": "noise_std",
+        "symbol": "\u03c3",
+        "default": 0.1,
+        "min": 0.0,
+        "max": 2.0,
+        "step": 0.05,
+        "meaning": "Standard deviation of additive Gaussian gradient noise simulating minibatch stochasticity.",
+        "paper_ref": "p.2, \u00a72"
+      },
+      {
+        "name": "bias_correction",
+        "symbol": "bc",
+        "default": 1.0,
+        "min": 0.0,
+        "max": 1.0,
+        "step": 1.0,
+        "meaning": "Toggle for initialization bias correction (1 = standard Adam, 0 = uncorrected RMSProp-like).",
+        "paper_ref": "p.3, \u00a73 / Eq.4"
+      }
+    ],
+    "update_rules": [
+      {
+        "description": "Evaluate stochastic gradient on the 2D anisotropic quadratic objective f(x, y) = 0.5 * (x^2 + 10 * y^2).",
+        "pseudo_code": "g_t = [x, 10 * y] + Normal(0, noise_std^2 * I)",
+        "paper_ref": "p.2, \u00a72"
+      },
+      {
+        "description": "Update biased first and second raw moment estimates using exponential moving averages.",
+        "pseudo_code": "m_t = beta1 * m_{t-1} + (1 - beta1) * g_t; v_t = beta2 * v_{t-1} + (1 - beta2) * (g_t * g_t)",
+        "paper_ref": "p.2, Alg.1"
+      },
+      {
+        "description": "Compute bias-corrected moment estimates when bias_correction is enabled.",
+        "pseudo_code": "m_hat = bias_correction ? m_t / (1 - beta1^t) : m_t; v_hat = bias_correction ? v_t / (1 - beta2^t) : v_t",
+        "paper_ref": "p.2, Alg.1; p.3, \u00a73 / Eq.4"
+      },
+      {
+        "description": "Update 2D parameters using adaptive stepsize scaled by bias-corrected moments.",
+        "pseudo_code": "theta_t = theta_{t-1} - alpha * m_hat / (sqrt(v_hat) + 1e-8)",
+        "paper_ref": "p.2, Alg.1"
+      }
+    ],
+    "metrics": [
+      {
+        "name": "loss",
+        "meaning": "Scalar objective value f(theta_t) on the 2D anisotropic loss surface."
+      },
+      {
+        "name": "step_norm",
+        "meaning": "Euclidean norm ||theta_t - theta_{t-1}||_2 of the effective parameter update at step t."
+      },
+      {
+        "name": "distance_to_opt",
+        "meaning": "Euclidean distance ||theta_t - theta*||_2 from the global minimum (0, 0)."
+      }
+    ],
+    "claims": [
+      {
+        "id": "C1",
+        "statement": "With default moment decay rates (beta1 = 0.9, beta2 = 0.999) and appropriate stepsize alpha, Adam reduces the stochastic objective loss over optimization steps.",
+        "paper_ref": "p.2, Alg.1; p.4, \u00a74 / Cor.4.2",
+        "test": {
+          "param_overrides": {
+            "alpha": 0.05,
+            "noise_std": 0.05
+          },
+          "steps": 200,
+          "metric": "loss",
+          "check": {
+            "op": "decreases",
+            "value": null
+          }
+        }
+      },
+      {
+        "id": "C2",
+        "statement": "Adam's effective parameter step magnitude is approximately bounded by the stepsize hyperparameter alpha per coordinate (trust region property).",
+        "paper_ref": "p.2-3, \u00a72.1",
+        "test": {
+          "param_overrides": {
+            "alpha": 0.05,
+            "beta1": 0.9,
+            "beta2": 0.999
+          },
+          "steps": 150,
+          "metric": "step_norm",
+          "check": {
+            "op": "lt",
+            "value": 0.08
+          }
+        }
+      },
+      {
+        "id": "C3",
+        "statement": "Near an optimum, the signal-to-noise ratio shrinks toward zero, producing automatic step-size annealing and convergence of distance_to_opt.",
+        "paper_ref": "p.3, \u00a72.1",
+        "test": {
+          "param_overrides": {
+            "alpha": 0.05,
+            "noise_std": 0.0
+          },
+          "steps": 250,
+          "metric": "distance_to_opt",
+          "check": {
+            "op": "converges",
+            "value": null
+          }
+        }
+      }
+    ]
+  },
+  "code": "function createSim(params, rand) {\n  const p = params || {};\n  const alpha = Number(p.alpha ?? 0.05);\n  const beta1 = Number(p.beta1 ?? 0.9);\n  const beta2 = Number(p.beta2 ?? 0.999);\n  const noiseStd = Number(p.noise_std ?? 0.1);\n  const biasCorrection = Number(p.bias_correction ?? 1.0) >= 0.5;\n\n  let x = 2.0;\n  let y = 1.5;\n  let mx = 0.0;\n  let my = 0.0;\n  let vx = 0.0;\n  let vy = 0.0;\n  let t = 0;\n  let gx = x;\n  let gy = 10.0 * y;\n  let dx = 0.0;\n  let dy = 0.0;\n  let stepNorm = 0.0;\n\n  const MAX_HIST = 250;\n  const trail = [[x, y]];\n  const lossHistory = [0.5 * (x * x + 10.0 * y * y)];\n  const stepNormHistory = [0.0];\n\n  function randNormal() {\n    const u1 = Math.max(1e-12, rand());\n    const u2 = rand();\n    return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);\n  }\n\n  function computeLoss(px, py) {\n    return 0.5 * (px * px + 10.0 * py * py);\n  }\n\n  function step() {\n    t += 1;\n    const nx = noiseStd > 0 ? noiseStd * randNormal() : 0.0;\n    const ny = noiseStd > 0 ? noiseStd * randNormal() : 0.0;\n    gx = x + nx;\n    gy = 10.0 * y + ny;\n\n    mx = beta1 * mx + (1.0 - beta1) * gx;\n    my = beta1 * my + (1.0 - beta1) * gy;\n    vx = beta2 * vx + (1.0 - beta2) * (gx * gx);\n    vy = beta2 * vy + (1.0 - beta2) * (gy * gy);\n\n    let mHatX = mx;\n    let mHatY = my;\n    let vHatX = vx;\n    let vHatY = vy;\n    if (biasCorrection) {\n      const b1Corr = Math.max(1e-12, 1.0 - Math.pow(beta1, t));\n      const b2Corr = Math.max(1e-12, 1.0 - Math.pow(beta2, t));\n      mHatX = mx / b1Corr;\n      mHatY = my / b1Corr;\n      vHatX = vx / b2Corr;\n      vHatY = vy / b2Corr;\n    }\n\n    dx = -alpha * mHatX / (Math.sqrt(vHatX) + 1e-8);\n    dy = -alpha * mHatY / (Math.sqrt(vHatY) + 1e-8);\n\n    x += dx;\n    y += dy;\n    stepNorm = Math.hypot(dx, dy);\n\n    trail.push([x, y]);\n    if (trail.length > MAX_HIST) trail.shift();\n    lossHistory.push(computeLoss(x, y));\n    if (lossHistory.length > MAX_HIST) lossHistory.shift();\n    stepNormHistory.push(stepNorm);\n    if (stepNormHistory.length > MAX_HIST) stepNormHistory.shift();\n  }\n\n  function getMetrics() {\n    return {\n      loss: computeLoss(x, y),\n      step_norm: stepNorm,\n      distance_to_opt: Math.hypot(x, y)\n    };\n  }\n\n  function getState() {\n    return {\n      t,\n      x,\n      y,\n      mx,\n      my,\n      vx,\n      vy,\n      gx,\n      gy,\n      dx,\n      dy,\n      alpha,\n      beta1,\n      beta2,\n      noiseStd,\n      biasCorrection,\n      loss: computeLoss(x, y),\n      step_norm: stepNorm,\n      distance_to_opt: Math.hypot(x, y),\n      trail: trail.slice(),\n      lossHistory: lossHistory.slice(),\n      stepNormHistory: stepNormHistory.slice()\n    };\n  }\n\n  return { step, getMetrics, getState };\n}\n\nfunction render(ctx, width, height, state) {\n  const w = Math.max(200, width);\n  const h = Math.max(150, height);\n  ctx.fillStyle = '#070b12';\n  ctx.fillRect(0, 0, w, h);\n\n  const pad = 16;\n  const leftW = Math.floor(w * 0.62);\n  const rightX = leftW + pad;\n  const rightW = Math.max(100, w - rightX - pad);\n\n  const plotX = pad;\n  const plotY = pad;\n  const plotW = Math.max(100, leftW - pad * 1.5);\n  const plotH = Math.max(100, h - pad * 2);\n\n  const xMin = -3.0;\n  const xMax = 3.0;\n  const yMin = -2.2;\n  const yMax = 2.2;\n\n  function toPxX(vx) {\n    return plotX + ((vx - xMin) / (xMax - xMin)) * plotW;\n  }\n  function toPxY(vy) {\n    return plotY + ((yMax - vy) / (yMax - yMin)) * plotH;\n  }\n\n  ctx.save();\n  ctx.beginPath();\n  ctx.rect(plotX, plotY, plotW, plotH);\n  ctx.clip();\n\n  ctx.fillStyle = '#0b1220';\n  ctx.fillRect(plotX, plotY, plotW, plotH);\n\n  const levels = [0.25, 0.75, 1.5, 3, 6, 10, 16, 24];\n  ctx.lineWidth = 1;\n  for (let i = 0; i < levels.length; i++) {\n    const c = levels[i];\n    const rx = (Math.sqrt(2 * c) / (xMax - xMin)) * plotW;\n    const ry = (Math.sqrt((2 * c) / 10) / (yMax - yMin)) * plotH;\n    ctx.strokeStyle = i % 2 === 0 ? '#1e293b' : '#26354d';\n    ctx.beginPath();\n    ctx.ellipse(toPxX(0), toPxY(0), rx, ry, 0, 0, Math.PI * 2);\n    ctx.stroke();\n  }\n\n  ctx.strokeStyle = '#334155';\n  ctx.setLineDash([4, 4]);\n  ctx.beginPath();\n  ctx.moveTo(toPxX(xMin), toPxY(0));\n  ctx.lineTo(toPxX(xMax), toPxY(0));\n  ctx.moveTo(toPxX(0), toPxY(yMin));\n  ctx.lineTo(toPxX(0), toPxY(yMax));\n  ctx.stroke();\n  ctx.setLineDash([]);\n\n  const ox = toPxX(0);\n  const oy = toPxY(0);\n  ctx.fillStyle = '#22c55e';\n  ctx.beginPath();\n  ctx.arc(ox, oy, 4.5, 0, Math.PI * 2);\n  ctx.fill();\n  ctx.font = '11px monospace';\n  ctx.fillText('opt (0,0)', ox + 7, oy - 6);\n\n  const trail = state.trail || [];\n  if (trail.length > 1) {\n    for (let i = 1; i < trail.length; i++) {\n      const a = 0.2 + 0.8 * (i / trail.length);\n      ctx.strokeStyle = 'rgba(56, 189, 248, ' + a.toFixed(2) + ')';\n      ctx.lineWidth = 2;\n      ctx.beginPath();\n      ctx.moveTo(toPxX(trail[i - 1][0]), toPxY(trail[i - 1][1]));\n      ctx.lineTo(toPxX(trail[i][0]), toPxY(trail[i][1]));\n      ctx.stroke();\n    }\n  }\n\n  const cx = toPxX(state.x);\n  const cy = toPxY(state.y);\n  ctx.fillStyle = '#f472b6';\n  ctx.beginPath();\n  ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);\n  ctx.fill();\n  ctx.strokeStyle = '#e2e8f0';\n  ctx.lineWidth = 1.5;\n  ctx.stroke();\n  ctx.restore();\n\n  ctx.strokeStyle = '#334155';\n  ctx.lineWidth = 1;\n  ctx.strokeRect(plotX, plotY, plotW, plotH);\n\n  function drawSeries(boxX, boxY, boxW, boxH, data, color, title, refVal, useLog) {\n    ctx.fillStyle = '#0b1220';\n    ctx.fillRect(boxX, boxY, boxW, boxH);\n    ctx.strokeStyle = '#334155';\n    ctx.strokeRect(boxX, boxY, boxW, boxH);\n\n    ctx.fillStyle = '#e2e8f0';\n    ctx.font = 'bold 11px monospace';\n    ctx.fillText(title, boxX + 8, boxY + 16);\n\n    if (!data || data.length < 2) return;\n    const vals = new Array(data.length);\n    let minV = Infinity;\n    let maxV = -Infinity;\n    for (let i = 0; i < data.length; i++) {\n      const v = useLog ? Math.log10(Math.max(1e-6, data[i])) : data[i];\n      vals[i] = v;\n      if (v < minV) minV = v;\n      if (v > maxV) maxV = v;\n    }\n    if (refVal !== null && refVal !== undefined) {\n      const rv = useLog ? Math.log10(Math.max(1e-6, refVal)) : refVal;\n      if (rv < minV) minV = rv;\n      if (rv > maxV) maxV = rv;\n    }\n    if (maxV - minV < 1e-6) {\n      maxV += 0.5;\n      minV -= 0.5;\n    }\n\n    const gx0 = boxX + 8;\n    const gy0 = boxY + 24;\n    const gw = Math.max(20, boxW - 16);\n    const gh = Math.max(20, boxH - 32);\n\n    if (refVal !== null && refVal !== undefined) {\n      const rv = useLog ? Math.log10(Math.max(1e-6, refVal)) : refVal;\n      const ry = gy0 + (1 - (rv - minV) / (maxV - minV)) * gh;\n      ctx.strokeStyle = '#22c55e';\n      ctx.setLineDash([4, 4]);\n      ctx.beginPath();\n      ctx.moveTo(gx0, ry);\n      ctx.lineTo(gx0 + gw, ry);\n      ctx.stroke();\n      ctx.setLineDash([]);\n    }\n\n    ctx.strokeStyle = color;\n    ctx.lineWidth = 2;\n    ctx.beginPath();\n    for (let i = 0; i < vals.length; i++) {\n      const px = gx0 + (i / (vals.length - 1)) * gw;\n      const py = gy0 + (1 - (vals[i] - minV) / (maxV - minV)) * gh;\n      if (i === 0) ctx.moveTo(px, py);\n      else ctx.lineTo(px, py);\n    }\n    ctx.stroke();\n  }\n\n  const chartH = Math.floor((h - pad * 3) / 2);\n  drawSeries(rightX, pad, rightW, chartH, state.lossHistory, '#38bdf8', 'log10(Loss)', null, true);\n  drawSeries(rightX, pad * 2 + chartH, rightW, chartH, state.stepNormHistory, '#f59e0b', 'Step Norm (green = alpha)', state.alpha, false);\n\n  ctx.fillStyle = 'rgba(7, 11, 18, 0.82)';\n  ctx.fillRect(plotX + 8, plotY + 8, 226, 76);\n  ctx.strokeStyle = '#1e293b';\n  ctx.strokeRect(plotX + 8, plotY + 8, 226, 76);\n  ctx.fillStyle = '#e2e8f0';\n  ctx.font = 'bold 12px monospace';\n  ctx.fillText('Adam 2D Optimization (t=' + state.t + ')', plotX + 16, plotY + 26);\n  ctx.font = '11px monospace';\n  ctx.fillStyle = '#38bdf8';\n  ctx.fillText('loss: ' + state.loss.toFixed(4), plotX + 16, plotY + 44);\n  ctx.fillStyle = '#f59e0b';\n  ctx.fillText('step_norm: ' + state.step_norm.toFixed(4), plotX + 16, plotY + 60);\n  ctx.fillStyle = '#22c55e';\n  ctx.fillText('dist: ' + state.distance_to_opt.toFixed(4) + (state.biasCorrection ? ' [BC]' : ' [noBC]'), plotX + 16, plotY + 76);\n}",
+  "traces": {
+    "extract_spec": {
+      "stage": "extract_spec",
+      "model": "gemini-4-hydrogen",
+      "fell_back": false,
+      "ms": 23538,
+      "fallback_from": null,
+      "input_tokens": 25758,
+      "output_tokens": 1616,
+      "thought_tokens": 3079,
+      "cost_usd": 0.073849
+    },
+    "write_code": {
+      "stage": "write_code",
+      "model": "gemini-4-hydrogen",
+      "fell_back": false,
+      "ms": 24714,
+      "fallback_from": null,
+      "input_tokens": 2960,
+      "output_tokens": 3656,
+      "thought_tokens": 2780,
+      "cost_usd": 0.05271
+    }
+  }
+}

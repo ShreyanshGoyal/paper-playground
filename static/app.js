@@ -396,7 +396,8 @@
         ms: specPayload.ms,
       };
       const specDur = specPayload.cached ? "cached" : pipe.formatDuration(specTrace.ms);
-      const specCaption = `${pipe.shortModelName(specTrace.model)}${specTrace.fell_back ? " (fallback)" : ""} · ${specDur} · ${(spec.parameters || []).length}p, ${(spec.claims || []).length}c`;
+      const specCost = pipe.formatCost(specTrace.cost_usd || 0);
+      const specCaption = `${pipe.shortModelName(specTrace.model)}${specTrace.fell_back ? " (fallback)" : ""} · ${specDur} · ${specCost} · ${(spec.parameters || []).length}p, ${(spec.claims || []).length}c`;
 
       pipe.setNode("paper_in", {
         state: "done",
@@ -465,7 +466,7 @@
       const codeResp = await fetch("/api/code", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spec }),
+        body: JSON.stringify({ spec, paper_key: specPayload.paper_key }),
       });
       const codePayload = await codeResp.json().catch(() => ({}));
 
@@ -489,11 +490,12 @@
         ms: codePayload.ms,
       };
       const codeDur = codePayload.cached ? "cached" : pipe.formatDuration(codeTrace.ms);
+      const codeCost = pipe.formatCost(codeTrace.cost_usd || 0);
       const lineCount = code.split("\n").length;
 
       pipe.setNode("write_code", {
         state: "done",
-        caption: `${pipe.shortModelName(codeTrace.model)}${codeTrace.fell_back ? " (fallback)" : ""} · ${codeDur} · ${lineCount} lines`,
+        caption: `${pipe.shortModelName(codeTrace.model)}${codeTrace.fell_back ? " (fallback)" : ""} · ${codeDur} · ${codeCost} · ${lineCount} lines`,
         input: spec,
         output: code,
         meta: codeTrace,
@@ -591,10 +593,76 @@
     });
   });
 
+  async function loadFixture(name) {
+    const pipe = window.PipelineDiagram;
+    state.busy = true;
+    runBtn.disabled = true;
+    setControlsEnabled(false);
+    setPlayingUI(false);
+    hideBanner();
+    pipe.reset();
+
+    try {
+      const resp = await fetch(`/api/fixture/${encodeURIComponent(name)}`);
+      const payload = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(payload.detail || `HTTP ${resp.status}`);
+      }
+      const spec = payload.spec;
+      const code = payload.code;
+      state.code = code;
+
+      pipe.setNode("paper_in", {
+        state: "done",
+        caption: `${payload.paper_key || name} (fixture)`,
+        input: { fixture: name },
+        output: { paper_key: payload.paper_key || name },
+      });
+      pipe.setNode("extract_spec", {
+        state: "done",
+        caption: `fixture · $0.00 · ${(spec.parameters || []).length}p, ${(spec.claims || []).length}c`,
+        input: { fixture: name },
+        output: spec,
+        meta: { stage: "extract_spec", model: "fixture", fell_back: false, ms: 0, cost_usd: 0 },
+      });
+      const gate = spec.gate || { simulatable: true, toy_plan: "toy simulation" };
+      pipe.setNode("gate", {
+        state: "done",
+        caption: `toy plan: ${gate.toy_plan || "toy simulation"}`,
+        input: { title: spec.title },
+        output: gate,
+      });
+      pipe.setNode("not_simulatable", {
+        state: "skipped",
+        caption: "skipped (simulatable)",
+      });
+      renderSpec(spec);
+
+      pipe.setNode("write_code", {
+        state: "done",
+        caption: `fixture · $0.00 · ${code.split("\n").length} lines`,
+        input: spec,
+        output: code,
+        meta: { stage: "write_code", model: "fixture", fell_back: false, ms: 0, cost_usd: 0 },
+      });
+      await loadIntoSandbox(code, spec);
+      showBanner(`Loaded local fixture "${name}" (${spec.title}) with zero Gemini calls.`);
+    } catch (err) {
+      showBanner(`Fixture load failed: ${err.message}`, true);
+    } finally {
+      state.busy = false;
+      runBtn.disabled = false;
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     window.PipelineDiagram.init();
     window.MetricsChart.init();
     setControlsEnabled(false);
     checkHealth();
+    const fixture = new URLSearchParams(window.location.search).get("fixture");
+    if (fixture) {
+      loadFixture(fixture);
+    }
   });
 })();

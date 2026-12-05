@@ -50,6 +50,25 @@
   let drawerInputEl = null;
   let drawerOutputEl = null;
   let drawerCloseBtn = null;
+  let costTotalEl = null;
+
+  function formatCost(usd) {
+    const n = Number(usd || 0);
+    if (!Number.isFinite(n) || n <= 0) return "$0.00";
+    if (n < 0.1) return `$${n.toFixed(3)}`;
+    return `$${n.toFixed(2)}`;
+  }
+
+  function updateTotalCost() {
+    if (!costTotalEl) return;
+    let total = 0;
+    Object.values(nodeStore).forEach((info) => {
+      if (!info || !info.meta) return;
+      const c = info.meta.total_cost_usd !== undefined ? info.meta.total_cost_usd : info.meta.cost_usd;
+      if (typeof c === "number" && Number.isFinite(c)) total += c;
+    });
+    costTotalEl.textContent = `this run: ${formatCost(total)}`;
+  }
 
   function formatPayload(val) {
     if (val === undefined || val === null || val === "") {
@@ -126,6 +145,10 @@
         ["model", info.meta.model],
         ["fell_back", info.meta.fell_back !== undefined ? String(Boolean(info.meta.fell_back)) : null],
         ["ms", info.meta.ms !== undefined ? `${info.meta.ms} ms` : null],
+        ["in_tok", info.meta.input_tokens !== undefined ? String(info.meta.input_tokens) : null],
+        ["out_tok", info.meta.output_tokens !== undefined ? String(info.meta.output_tokens) : null],
+        ["thought_tok", info.meta.thought_tokens ? String(info.meta.thought_tokens) : null],
+        ["cost", info.meta.cost_usd !== undefined ? formatCost(info.meta.cost_usd) : null],
       ];
       entries.forEach(([k, v]) => {
         if (v === undefined || v === null || v === "") return;
@@ -387,6 +410,7 @@
       };
       renderNode(id);
     });
+    updateTotalCost();
     drawEdges();
   }
 
@@ -394,6 +418,7 @@
     if (!nodeStore[id]) return;
     Object.assign(nodeStore[id], updates);
     renderNode(id);
+    updateTotalCost();
     drawEdges();
   }
 
@@ -431,6 +456,7 @@
     drawerInputEl = document.getElementById("drawer-input");
     drawerOutputEl = document.getElementById("drawer-output");
     drawerCloseBtn = document.getElementById("drawer-close-btn");
+    costTotalEl = document.getElementById("pipeline-cost-total");
 
     document.querySelectorAll(".pipe-node").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -464,5 +490,6 @@
     drawEdges,
     shortModelName,
     formatDuration,
+    formatCost,
   };
 })();

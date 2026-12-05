@@ -72,6 +72,33 @@ def extract_interaction_text(interaction: Any) -> tuple[str, str]:
     )
 
 
+def compute_cost_usd(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    thought_tokens: int,
+    total_tokens: int = 0,
+) -> float:
+    """Compute USD cost from token counts and env pricing (thought tokens billed as output)."""
+    m = (model or "").lower()
+    if "hydrogen" in m:
+        in_rate = float(os.getenv("PRICE_HYDROGEN_INPUT", "1.50"))
+        out_rate = float(os.getenv("PRICE_HYDROGEN_OUTPUT", "7.50"))
+    elif "carbon" in m:
+        in_rate = float(os.getenv("PRICE_CARBON_INPUT", "4.00"))
+        out_rate = float(os.getenv("PRICE_CARBON_OUTPUT", "20.00"))
+    else:
+        in_rate = float(os.getenv("PRICE_NEON_INPUT", "3.00"))
+        out_rate = float(os.getenv("PRICE_NEON_OUTPUT", "15.00"))
+
+    if total_tokens > 0 and (input_tokens + output_tokens == total_tokens):
+        billed_out = output_tokens
+    else:
+        billed_out = output_tokens + thought_tokens
+
+    return round((input_tokens * in_rate + billed_out * out_rate) / 1_000_000.0, 6)
+
+
 def _should_fallback(exc: Exception) -> bool:
     """Detect tier/permission/model-availability errors that warrant falling back to hydrogen."""
     status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
@@ -134,11 +161,24 @@ def create_interaction_text(
 
     ms = int((time.perf_counter() - t0) * 1000)
     text, text_source = extract_interaction_text(interaction)
+
+    usage = getattr(interaction, "usage", None)
+    input_tokens = int(getattr(usage, "total_input_tokens", None) or 0)
+    output_tokens = int(getattr(usage, "total_output_tokens", None) or 0)
+    thought_tokens = int(getattr(usage, "total_thought_tokens", None) or 0)
+    total_tokens = int(getattr(usage, "total_tokens", None) or 0)
+    cost_usd = compute_cost_usd(used_model, input_tokens, output_tokens, thought_tokens, total_tokens)
+
     logger.info(
-        "Gemini call ok: model=%s source=%s ms=%d purpose=%r",
+        "Gemini call ok: model=%s source=%s ms=%d in=%d out=%d thought=%d total=%d cost=$%.5f purpose=%r",
         used_model,
         text_source,
         ms,
+        input_tokens,
+        output_tokens,
+        thought_tokens,
+        total_tokens,
+        cost_usd,
         purpose,
     )
     return text, {
@@ -148,6 +188,10 @@ def create_interaction_text(
         "purpose": purpose,
         "ms": ms,
         "fallback_from": fallback_from,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "thought_tokens": thought_tokens,
+        "cost_usd": cost_usd,
     }
 
 

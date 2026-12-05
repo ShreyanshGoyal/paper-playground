@@ -948,3 +948,15 @@ select {
   align-items: center;
   gap: 6px;
 }
+
+.cost-total-pill {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}

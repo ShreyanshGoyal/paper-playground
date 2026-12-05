@@ -98,6 +98,10 @@ class TraceInfo(BaseModel):
     fell_back: bool = False
     ms: int
     fallback_from: Optional[str] = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    thought_tokens: int = 0
+    cost_usd: float = 0.0
 
 
 class GeminiCallMeta(BaseModel):
@@ -120,7 +124,9 @@ class SpecResponse(BaseModel):
 
 class CodeRequest(BaseModel):
     spec: PaperSpec
+    paper_key: Optional[str] = None
     bypass_cache: bool = False
+    force: bool = False
 
 
 class RawCodeOutput(BaseModel):
