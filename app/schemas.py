@@ -102,6 +102,7 @@ class TraceInfo(BaseModel):
     output_tokens: int = 0
     thought_tokens: int = 0
     cost_usd: float = 0.0
+    sig: Optional[str] = None
 
 
 class GeminiCallMeta(BaseModel):
@@ -141,6 +142,8 @@ class RawCodeOutput(BaseModel):
 
 class CodeResponse(BaseModel):
     code: str
+    paper_key: str
+    code_sig: str
     cached: bool = False
     model: str
     purpose: str
@@ -154,6 +157,7 @@ class RepairRequest(BaseModel):
     code: str
     failures: List[Dict[str, Any]]
     round: int = 1
+    paper_key: str = ""
 
 
 class RawRepairOutput(BaseModel):
@@ -167,6 +171,7 @@ class RawRepairOutput(BaseModel):
 
 class RepairResponse(BaseModel):
     code: str
+    code_sig: str
     fix_summary: str
     round: int
     model: str
@@ -178,6 +183,7 @@ class RepairResponse(BaseModel):
 
 class SaveRunRequest(BaseModel):
     paper_key: str
+    code_sig: str
     arxiv_url: Optional[str] = None
     model: Optional[str] = None
     spec: PaperSpec

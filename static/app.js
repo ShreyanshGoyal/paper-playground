@@ -35,6 +35,7 @@
   const state = {
     spec: null,
     code: null,
+    codeSig: null,
     paperKey: null,
     arxivUrl: "",
     model: null,
@@ -441,12 +442,15 @@
     });
   }
 
-  async function verifyAllClaimsHeadless(spec) {
+  async function verifyAllClaimsHeadless(spec, options = {}) {
+    const labelPrefix = options.labelPrefix || "";
     const pipe = window.PipelineDiagram;
     const claims = spec.claims || [];
     pipe.setNode("verify", {
       state: "running",
-      caption: `running ${claims.length} claims (seed 42)...`,
+      caption: labelPrefix
+        ? `${labelPrefix} · running ${claims.length} claims...`
+        : `running ${claims.length} claims (seed 42)...`,
       input: claims.map((c) => ({ id: c.id, metric: c.test.metric, check: c.test.check, steps: c.test.steps })),
       output: null,
     });
@@ -463,11 +467,12 @@
     const allPass = passedCount === results.length && !anyTooSlow;
 
     const firstFail = results.find((r) => !r.passed || r.tooSlow);
-    const caption = allPass
+    const baseCaption = allPass
       ? `${passedCount}/${results.length} claims pass`
       : firstFail
       ? `${firstFail.claim_id} failed: ${firstFail.summary.slice(0, 34)}`
       : `${passedCount}/${results.length} claims pass`;
+    const caption = labelPrefix ? `${labelPrefix} · ${baseCaption}` : baseCaption;
 
     pipe.setNode("verify", {
       state: allPass ? "done" : "failed",
@@ -485,6 +490,7 @@
     let currentCode = initialCode;
     let round = 0;
     let repairCostTotal = 0;
+    const signedRepairTraces = [];
     state.repairLog = [];
     renderRepairLog([]);
 
@@ -581,7 +587,13 @@
       const repResp = await fetch("/api/repair", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spec, code: currentCode, failures, round }),
+        body: JSON.stringify({
+          spec,
+          code: currentCode,
+          failures,
+          round,
+          paper_key: state.paperKey || "",
+        }),
       });
       const repPayload = await repResp.json().catch(() => ({}));
       if (!repResp.ok) {
@@ -595,6 +607,7 @@
       }
 
       currentCode = repPayload.code;
+      state.codeSig = repPayload.code_sig;
       const repTrace = repPayload.trace || {
         stage: "repair",
         model: repPayload.model,
@@ -602,6 +615,7 @@
         ms: repPayload.ms,
         cost_usd: 0,
       };
+      signedRepairTraces.push(repTrace);
       repairCostTotal += Number(repTrace.cost_usd || 0);
 
       pipe.setNode("repair", {
@@ -609,7 +623,7 @@
         caption: `repair ${round}/2 · ${pipe.formatDuration(repTrace.ms)} · ${pipe.formatCost(repTrace.cost_usd)}`,
         input: failures,
         output: { fix_summary: repPayload.fix_summary, code: currentCode },
-        meta: { ...repTrace, total_cost_usd: repairCostTotal },
+        meta: { ...repTrace, total_cost_usd: repairCostTotal, signed_traces: signedRepairTraces.slice() },
       });
 
       state.repairLog.push({
@@ -624,13 +638,14 @@
   }
 
   async function saveRunToServer(spec, finalCode, verifySummary) {
-    if (!state.paperKey) return;
+    if (!state.paperKey || !state.codeSig) return;
     try {
       await fetch("/api/runs/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           paper_key: state.paperKey,
+          code_sig: state.codeSig,
           arxiv_url: state.arxivUrl || null,
           model: state.model,
           spec,
@@ -663,8 +678,10 @@
     const code = savedRun.code;
     state.spec = spec;
     state.code = code;
+    state.codeSig = null;
     state.paperKey = paperKey;
     state.model = savedRun.model;
+    // Stored verification is only a preliminary fallback display while fresh verification runs
     state.verification = savedRun.verification || [];
     state.repairLog = savedRun.repair_log || [];
 
@@ -673,28 +690,53 @@
     renderRepairLog(state.repairLog);
 
     if (Array.isArray(savedRun.trace) && savedRun.trace.length) {
-      await pipe.replayTrace(savedRun.trace, 140);
+      await pipe.replayTrace(savedRun.trace, 100);
     }
     pipe.setCostOverrideLabel("loaded from cache · $0.00");
 
-    const loadRes = await loadIntoSandbox(code, spec, true);
-    if (loadRes.ok && regenerateBtn) {
+    const loadRes = await loadIntoSandbox(code, spec, false);
+    if (regenerateBtn) {
       regenerateBtn.disabled = !state.arxivUrl;
     }
 
-    const passed = state.verification.filter((r) => r.passed).length;
-    const total = state.verification.length || (spec.claims || []).length;
+    if (!loadRes.ok) {
+      pipe.setNode("verify", {
+        state: "failed",
+        caption: "re-verified now · sandbox error",
+        output: loadRes.error || loadRes.budget,
+      });
+      pipe.setNode("ready", {
+        state: "failed",
+        caption: "cached sim failed sandbox check",
+      });
+      showBanner(`Cached simulation failed sandbox check: ${loadRes.error?.message || "budget exceeded"}`, true);
+      return;
+    }
+
+    // Never trust stored pass/fail: re-verify all claims headlessly with seed 42 right now
+    const fresh = await verifyAllClaimsHeadless(spec, { labelPrefix: "re-verified now" });
+    pipe.setNode("ready", {
+      state: fresh.allPass ? "done" : "failed",
+      caption: `${fresh.passedCount}/${fresh.total} claims pass (re-verified)`,
+      output: fresh.results,
+    });
+    window.SandboxHost.play();
+    setPlayingUI(true);
+
     if (state.arxivUrl) {
       saveToMyPapers({
         paper_key: paperKey,
         arxiv_url: state.arxivUrl,
         title: spec.title,
-        passed,
-        total,
+        passed: fresh.passedCount,
+        total: fresh.total,
         saved_at: savedRun.saved_at || new Date().toISOString(),
       });
     }
-    showBanner(`Loaded "${spec.title}" from server cache ($0.00) — ${passed}/${total} claims pass.`);
+    showBanner(
+      `Loaded from cache · $0.00 · re-verified now (${fresh.passedCount}/${fresh.total} claims pass).`,
+      !fresh.allPass
+    );
   }
 
   async function checkHealth() {
@@ -901,6 +943,7 @@
       }
 
       const initialCode = codePayload.code;
+      state.codeSig = codePayload.code_sig;
       const codeTrace = codePayload.trace || {
         stage: "write_code",
         model: codePayload.model,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -105,17 +106,82 @@ def _write_dev_cache(path: Path, payload: dict[str, Any]) -> None:
         logger.warning("Failed writing dev_cache %s: %s", path, exc)
 
 
-def _trace_from_meta(meta: dict[str, Any], *, cached: bool = False) -> TraceInfo:
+def _signing_key() -> bytes:
+    secret = os.getenv("GEMINI_API_KEY", "")
+    if not secret:
+        raise RuntimeError("GEMINI_API_KEY is required for run signing.")
+    return hashlib.sha256(f"p2p-run-sign:{secret}".encode("utf-8")).digest()
+
+
+def sign_code(paper_key: str, code: str) -> str:
+    return hmac.new(
+        _signing_key(),
+        f"{paper_key}\n{code}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def sign_trace(paper_key: str, stage: str, model: str, cost_usd: float, ms: int) -> str:
+    msg = f"{paper_key}\n{stage}\n{model}\n{cost_usd:.6f}\n{ms}".encode("utf-8")
+    return hmac.new(_signing_key(), msg, hashlib.sha256).hexdigest()
+
+
+def _recompute_signed_cost(paper_key: str, trace_events: list[dict[str, Any]]) -> float:
+    total = 0.0
+    seen_sigs: set[str] = set()
+
+    def _check_entry(meta: Any) -> None:
+        nonlocal total
+        if not isinstance(meta, dict):
+            return
+        sig = meta.get("sig")
+        if not isinstance(sig, str) or not sig or sig in seen_sigs:
+            return
+        stage = str(meta.get("stage") or "")
+        model = str(meta.get("model") or "")
+        try:
+            cost_val = float(meta.get("cost_usd", 0.0))
+            ms_val = int(meta.get("ms", 0))
+        except (TypeError, ValueError):
+            return
+        expected = sign_trace(paper_key, stage, model, cost_val, ms_val)
+        if hmac.compare_digest(sig, expected):
+            seen_sigs.add(sig)
+            total += max(0.0, cost_val)
+
+    for ev in trace_events or []:
+        if not isinstance(ev, dict):
+            continue
+        updates = ev.get("updates")
+        if not isinstance(updates, dict):
+            continue
+        meta = updates.get("meta")
+        if not isinstance(meta, dict):
+            continue
+        if isinstance(meta.get("signed_traces"), list):
+            for sub in meta["signed_traces"]:
+                _check_entry(sub)
+        else:
+            _check_entry(meta)
+    return round(total, 6)
+
+
+def _trace_from_meta(meta: dict[str, Any], *, paper_key: str = "", cached: bool = False) -> TraceInfo:
+    stage = str(meta.get("stage", "extract_spec"))
+    model = str(meta["model"])
+    ms_val = 0 if cached else int(meta.get("ms", 0))
+    cost_val = 0.0 if cached else float(meta.get("cost_usd", 0.0))
     return TraceInfo(
-        stage=meta.get("stage", "extract_spec"),
-        model=meta["model"],
+        stage=stage,
+        model=model,
         fell_back=bool(meta.get("fell_back", False)),
-        ms=0 if cached else int(meta.get("ms", 0)),
+        ms=ms_val,
         fallback_from=meta.get("fallback_from"),
         input_tokens=0 if cached else int(meta.get("input_tokens", 0)),
         output_tokens=0 if cached else int(meta.get("output_tokens", 0)),
         thought_tokens=0 if cached else int(meta.get("thought_tokens", 0)),
-        cost_usd=0.0 if cached else float(meta.get("cost_usd", 0.0)),
+        cost_usd=cost_val,
+        sig=sign_trace(paper_key, stage, model, cost_val, ms_val),
     )
 
 
@@ -226,6 +292,7 @@ async def create_spec(request: Request) -> SpecResponse:
                     fell_back=False,
                     ms=0,
                     cost_usd=0.0,
+                    sig=sign_trace(paper_key, "extract_spec", saved_run.get("model", active_model), 0.0, 0),
                 ),
             )
 
@@ -259,7 +326,7 @@ async def create_spec(request: Request) -> SpecResponse:
                     ms=0,
                     fallback_from=cached_entry.get("fallback_from"),
                 ),
-                trace=_trace_from_meta(cached_entry, cached=True),
+                trace=_trace_from_meta(cached_entry, paper_key=paper_key, cached=True),
             )
 
     if pdf_bytes is None:
@@ -330,98 +397,8 @@ async def create_spec(request: Request) -> SpecResponse:
             ms=meta["ms"],
             fallback_from=meta.get("fallback_from"),
         ),
-        trace=_trace_from_meta(meta, cached=False),
+        trace=_trace_from_meta(meta, paper_key=paper_key, cached=False),
     )
-
-
-@app.post("/api/repair", response_model=RepairResponse)
-async def repair_code(req: RepairRequest) -> RepairResponse:
-    """Repair simulation JS based on runtime errors, budget issues, or failing claims (max 2 rounds)."""
-    if req.round < 1 or req.round > 2:
-        raise HTTPException(
-            status_code=400,
-            detail="Repair round must be 1 or 2 (hard cap: 2 rounds).",
-        )
-    if not req.failures:
-        raise HTTPException(status_code=400, detail="Provide at least one failure to repair.")
-
-    logger.info("Repairing simulation for %r (round %d/2, %d failure(s))", req.spec.title, req.round, len(req.failures))
-    try:
-        repaired_code, fix_summary, meta = await run_in_threadpool(
-            repair_sim_code, req.spec, req.code, req.failures, req.round
-        )
-    except Exception as exc:
-        logger.exception("Gemini repair failed on round %d", req.round)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Gemini repair failed: {exc}",
-        ) from exc
-
-    return RepairResponse(
-        code=repaired_code,
-        fix_summary=fix_summary,
-        round=req.round,
-        model=meta["model"],
-        purpose=meta["purpose"],
-        ms=meta["ms"],
-        gemini=GeminiCallMeta(
-            model=meta["model"],
-            purpose=meta["purpose"],
-            ms=meta["ms"],
-            fallback_from=meta.get("fallback_from"),
-        ),
-        trace=_trace_from_meta(meta, cached=False),
-    )
-
-
-@app.post("/api/runs/save")
-async def save_completed_run(req: SaveRunRequest) -> dict[str, Any]:
-    """Save a completed run (final spec, final code, verification, repair log, trace) to RunCache."""
-    active_model = req.model or os.getenv("MODEL_SPEC", MODEL_SPEC)
-    saved_at = datetime.now(timezone.utc).isoformat()
-    payload = SavedRunPayload(
-        paper_key=req.paper_key,
-        arxiv_url=req.arxiv_url,
-        model=active_model,
-        prompt_version=PROMPT_VERSION,
-        spec=req.spec,
-        code=req.code,
-        verification=req.verification,
-        repair_log=req.repair_log,
-        trace=req.trace,
-        budget=req.budget,
-        total_cost_usd=req.total_cost_usd,
-        saved_at=saved_at,
-    ).model_dump()
-
-    try:
-        key = await run_in_threadpool(
-            run_cache.save_run, req.paper_key, active_model, PROMPT_VERSION, payload
-        )
-    except Exception as exc:
-        logger.exception("Failed to save completed run for %s", req.paper_key)
-        raise HTTPException(status_code=500, detail=f"Failed to save run: {exc}") from exc
-
-    return {
-        "ok": True,
-        "key": key,
-        "backend": run_cache.backend_name(),
-        "saved_at": saved_at,
-    }
-
-
-@app.get("/api/fixture/{name}")
-async def get_fixture(name: str) -> dict[str, Any]:
-    """Return a saved local test fixture (e.g., ?fixture=adam) without calling Gemini."""
-    if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
-        raise HTTPException(status_code=400, detail="Invalid fixture name.")
-    path = FIXTURES_DIR / f"{name}.json"
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail=f"Fixture '{name}' not found.")
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to read fixture '{name}': {exc}") from exc
 
 
 @app.post("/api/code", response_model=CodeResponse)
@@ -455,6 +432,8 @@ async def create_code(req: CodeRequest, request: Request) -> CodeResponse:
             purpose = f"{cached['purpose']} ({cache_label})"
             return CodeResponse(
                 code=cached["code"],
+                paper_key=key_id,
+                code_sig=sign_code(key_id, cached["code"]),
                 cached=True,
                 model=cached["model"],
                 purpose=purpose,
@@ -465,7 +444,7 @@ async def create_code(req: CodeRequest, request: Request) -> CodeResponse:
                     ms=0,
                     fallback_from=cached.get("fallback_from"),
                 ),
-                trace=_trace_from_meta(cached, cached=True),
+                trace=_trace_from_meta(cached, paper_key=key_id, cached=True),
             )
 
     logger.info("Generating simulation code for %r (key=%s, model=%s)", req.spec.title, key_id, active_model)
@@ -495,6 +474,8 @@ async def create_code(req: CodeRequest, request: Request) -> CodeResponse:
 
     return CodeResponse(
         code=code,
+        paper_key=key_id,
+        code_sig=sign_code(key_id, code),
         cached=False,
         model=meta["model"],
         purpose=meta["purpose"],
@@ -505,7 +486,7 @@ async def create_code(req: CodeRequest, request: Request) -> CodeResponse:
             ms=meta["ms"],
             fallback_from=meta.get("fallback_from"),
         ),
-        trace=_trace_from_meta(meta, cached=False),
+        trace=_trace_from_meta(meta, paper_key=key_id, cached=False),
     )
 
 
@@ -534,6 +515,7 @@ async def repair_code(req: RepairRequest) -> RepairResponse:
 
     return RepairResponse(
         code=repaired_code,
+        code_sig=sign_code(req.paper_key, repaired_code),
         fix_summary=fix_summary,
         round=req.round,
         model=meta["model"],
@@ -545,14 +527,22 @@ async def repair_code(req: RepairRequest) -> RepairResponse:
             ms=meta["ms"],
             fallback_from=meta.get("fallback_from"),
         ),
-        trace=_trace_from_meta(meta, cached=False),
+        trace=_trace_from_meta(meta, paper_key=req.paper_key, cached=False),
     )
 
 
 @app.post("/api/runs/save")
 async def save_completed_run(req: SaveRunRequest) -> dict[str, Any]:
-    """Save a completed run (final spec, final code, verification, repair log, trace) to RunCache."""
-    active_model = req.model or os.getenv("MODEL_SPEC", MODEL_SPEC)
+    """Save a completed run after verifying server-issued HMAC code_sig and signed trace costs."""
+    if not req.paper_key or not req.code_sig:
+        raise HTTPException(status_code=403, detail="Missing paper_key or code_sig.")
+
+    expected_sig = sign_code(req.paper_key, req.code)
+    if not hmac.compare_digest(req.code_sig, expected_sig):
+        raise HTTPException(status_code=403, detail="Invalid code_sig.")
+
+    active_model = os.getenv("MODEL_SPEC", MODEL_SPEC)
+    verified_cost = _recompute_signed_cost(req.paper_key, req.trace)
     saved_at = datetime.now(timezone.utc).isoformat()
     payload = SavedRunPayload(
         paper_key=req.paper_key,
@@ -565,7 +555,7 @@ async def save_completed_run(req: SaveRunRequest) -> dict[str, Any]:
         repair_log=req.repair_log,
         trace=req.trace,
         budget=req.budget,
-        total_cost_usd=req.total_cost_usd,
+        total_cost_usd=verified_cost,
         saved_at=saved_at,
     ).model_dump()
 
@@ -581,6 +571,7 @@ async def save_completed_run(req: SaveRunRequest) -> dict[str, Any]:
         "ok": True,
         "key": key,
         "backend": run_cache.backend_name(),
+        "total_cost_usd": verified_cost,
         "saved_at": saved_at,
     }
 
