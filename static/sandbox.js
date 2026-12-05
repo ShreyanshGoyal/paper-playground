@@ -53,11 +53,13 @@
       "  let cssWidth = 640, cssHeight = 480;",
       "  let simExports = null;",
       "  let sim = null;",
+      "  let baseParams = {};",
       "  let currentParams = {};",
       "  let currentSeed = 42;",
       "  let stepCount = 0;",
       "  let playing = false;",
       "  let speed = 1;",
+      "  let stopAtStep = null;",
       "  let lastMetricSend = 0;",
       "  let lastFrameTime = 0;",
       "  let stepAccumulator = 0;",
@@ -108,13 +110,16 @@
       "    post({ type: 'metrics', step: stepCount, values: sim.getMetrics(), avgStepMs: avgStepMs });",
       "  }",
       "",
-      "  function initLiveSim(seed){",
+      "  function initLiveSim(seed, targetStopStep){",
       "    if (!simExports || typeof simExports.createSim !== 'function') return;",
       "    currentSeed = seed;",
       "    stepCount = 0;",
       "    stepAccumulator = 0;",
       "    recentStepTimes = [];",
       "    slowReported = false;",
+      "    stopAtStep = (targetStopStep !== undefined && targetStopStep !== null && Number.isFinite(Number(targetStopStep)))",
+      "      ? Math.max(1, Math.floor(Number(targetStopStep)))",
+      "      : null;",
       "    sim = simExports.createSim(cloneObj(currentParams), mulberry32(currentSeed));",
       "    drawCurrent();",
       "    emitMetrics(true);",
@@ -149,9 +154,11 @@
       "    };",
       "  }",
       "",
-      "  function loadCode(code, params, seed){",
+      "  function loadCode(code, params, seed, specBaseParams){",
       "    playing = false;",
+      "    stopAtStep = null;",
       "    currentParams = cloneObj(params || {});",
+      "    baseParams = cloneObj(specBaseParams || params || {});",
       "    currentSeed = seed !== undefined ? seed : 42;",
       "    window.__simExports = null;",
       "    if (scriptEl && scriptEl.parentNode) scriptEl.parentNode.removeChild(scriptEl);",
@@ -165,8 +172,8 @@
       "    }",
       "    let budget;",
       "    try {",
-      "      budget = runBudgetCheck(currentParams, currentSeed);",
-      "      initLiveSim(currentSeed);",
+      "      budget = runBudgetCheck(baseParams, currentSeed);",
+      "      initLiveSim(currentSeed, null);",
       "    } catch (err) {",
       "      post({ type: 'error', code: 'runtime_error', message: err.message || String(err), stack: err.stack || '' });",
       "      return;",
@@ -180,13 +187,14 @@
       "    }",
       "  }",
       "",
-      "  function runClaimHeadless(claimId, test, seed){",
+      "  function runClaimHeadless(claimId, test, seed, claimBaseParams){",
       "    if (!simExports || typeof simExports.createSim !== 'function') {",
       "      post({ type: 'error', code: 'interface_error', message: 'Simulation not loaded.', stack: '' });",
       "      return;",
       "    }",
       "    try {",
-      "      const merged = Object.assign(cloneObj(currentParams), cloneObj((test && test.param_overrides) || {}));",
+      "      const effectiveBase = claimBaseParams !== undefined ? claimBaseParams : baseParams;",
+      "      const merged = Object.assign(cloneObj(effectiveBase), cloneObj((test && test.param_overrides) || {}));",
       "      const claimSim = simExports.createSim(merged, mulberry32(seed !== undefined ? seed : 42));",
       "      const steps = Math.min(Math.max(1, Number((test && test.steps) || 100)), 2000);",
       "      const metricName = test && test.metric;",
@@ -226,9 +234,21 @@
       "    const dtSec = Math.min(0.1, (ts - lastFrameTime) / 1000);",
       "    lastFrameTime = ts;",
       "    stepAccumulator += dtSec * 30 * speed;",
-      "    const stepsToRun = Math.min(20, Math.floor(stepAccumulator));",
+      "    let stepsToRun = Math.min(20, Math.floor(stepAccumulator));",
       "    if (stepsToRun <= 0) return;",
       "    stepAccumulator -= stepsToRun;",
+      "    if (stopAtStep !== null) {",
+      "      if (stepCount >= stopAtStep) {",
+      "        const reached = stepCount;",
+      "        playing = false;",
+      "        stopAtStep = null;",
+      "        drawCurrent();",
+      "        emitMetrics(true);",
+      "        post({ type: 'paused_at_step', step: reached });",
+      "        return;",
+      "      }",
+      "      stepsToRun = Math.min(stepsToRun, stopAtStep - stepCount);",
+      "    }",
       "    try {",
       "      for (let i = 0; i < stepsToRun; i++) {",
       "        const t0 = performance.now();",
@@ -248,6 +268,14 @@
       "        }",
       "      }",
       "      drawCurrent();",
+      "      if (stopAtStep !== null && stepCount >= stopAtStep) {",
+      "        const reached = stepCount;",
+      "        playing = false;",
+      "        stopAtStep = null;",
+      "        emitMetrics(true);",
+      "        post({ type: 'paused_at_step', step: reached });",
+      "        return;",
+      "      }",
       "      emitMetrics(false);",
       "    } catch (err) {",
       "      playing = false;",
@@ -260,19 +288,19 @@
       "    const d = ev.data;",
       "    if (!d || typeof d !== 'object') return;",
       "    switch (d.type) {",
-      "      case 'load': loadCode(d.code, d.params, d.seed); break;",
+      "      case 'load': loadCode(d.code, d.params, d.seed, d.base_params); break;",
       "      case 'set_params':",
       "        currentParams = cloneObj(d.params || currentParams);",
-      "        try { initLiveSim(currentSeed); } catch (err) { post({ type: 'error', code: 'runtime_error', message: err.message || String(err), stack: err.stack || '' }); }",
+      "        try { initLiveSim(currentSeed, null); } catch (err) { post({ type: 'error', code: 'runtime_error', message: err.message || String(err), stack: err.stack || '' }); }",
       "        break;",
       "      case 'play': playing = true; lastFrameTime = 0; break;",
       "      case 'pause': playing = false; break;",
       "      case 'set_speed': speed = Math.max(0.25, Math.min(8, Number(d.speed || 1))); break;",
       "      case 'reset':",
       "        if (d.params) currentParams = cloneObj(d.params);",
-      "        try { initLiveSim(d.seed !== undefined ? d.seed : 42); } catch (err) { post({ type: 'error', code: 'runtime_error', message: err.message || String(err), stack: err.stack || '' }); }",
+      "        try { initLiveSim(d.seed !== undefined ? d.seed : 42, d.stop_at_step); } catch (err) { post({ type: 'error', code: 'runtime_error', message: err.message || String(err), stack: err.stack || '' }); }",
       "        break;",
-      "      case 'run_claim': runClaimHeadless(d.claim_id, d.test, d.seed); break;",
+      "      case 'run_claim': runClaimHeadless(d.claim_id, d.test, d.seed, d.base_params); break;",
       "    }",
       "  });",
       "",
@@ -309,6 +337,9 @@
       case "error":
         if (activeCallbacks.onError) activeCallbacks.onError(data);
         break;
+      case "paused_at_step":
+        if (activeCallbacks.onPausedAtStep) activeCallbacks.onPausedAtStep(data.step);
+        break;
       case "claim_result": {
         const waiter = claimWaiters.get(data.claim_id);
         if (waiter) {
@@ -326,7 +357,7 @@
     activeIframe.contentWindow.postMessage(msg, "*");
   }
 
-  function mountAndLoad(containerEl, { code, params, seed = 42 }, callbacks = {}) {
+  function mountAndLoad(containerEl, { code, params, base_params, seed = 42 }, callbacks = {}) {
     rejectPendingClaims("Sandbox reloaded");
     activeToken += 1;
     const myToken = activeToken;
@@ -337,7 +368,13 @@
       onBooted: () => {
         if (loadSent || myToken !== activeToken) return;
         loadSent = true;
-        postToSandbox({ type: "load", code, params, seed });
+        postToSandbox({
+          type: "load",
+          code,
+          params,
+          base_params: base_params || params,
+          seed,
+        });
       },
     };
 
@@ -354,7 +391,7 @@
     containerEl.appendChild(iframe);
   }
 
-  function runClaim(claimId, test, seed = 42) {
+  function runClaim(claimId, test, seed = 42, base_params = undefined) {
     return new Promise((resolve, reject) => {
       if (!activeIframe || !activeIframe.contentWindow) {
         reject(new Error("Simulation sandbox is not mounted."));
@@ -371,7 +408,7 @@
         });
       }, 3500);
       claimWaiters.set(claimId, { resolve, reject, timer });
-      postToSandbox({ type: "run_claim", claim_id: claimId, test, seed });
+      postToSandbox({ type: "run_claim", claim_id: claimId, test, seed, base_params });
     });
   }
 
@@ -381,7 +418,8 @@
     play: () => postToSandbox({ type: "play" }),
     pause: () => postToSandbox({ type: "pause" }),
     setSpeed: (speed) => postToSandbox({ type: "set_speed", speed }),
-    reset: (params, seed = 42) => postToSandbox({ type: "reset", params, seed }),
+    reset: (params, seed = 42, stopAtStep = null) =>
+      postToSandbox({ type: "reset", params, seed, stop_at_step: stopAtStep }),
     runClaim,
   };
 })();

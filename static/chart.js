@@ -10,6 +10,7 @@
   let legendEl = null;
   let metricNames = [];
   let points = []; // [{ step, values }]
+  let targetStep = null;
 
   function formatNum(v) {
     if (v === Infinity) return "∞";
@@ -128,14 +129,22 @@
     // X-axis step labels
     const firstStep = points[0].step;
     const lastStep = points[points.length - 1].step;
+    const maxStep = targetStep !== null ? Math.max(lastStep, targetStep) : lastStep;
+    const spanStep = maxStep - firstStep;
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "10.5px ui-monospace, monospace";
     ctx.textAlign = "left";
     ctx.fillText(`t=${firstStep}`, padL, h - 6);
     ctx.textAlign = "right";
-    ctx.fillText(`t=${lastStep}`, w - padR, h - 6);
+    ctx.fillText(`t=${maxStep}`, w - padR, h - 6);
 
     // Draw each metric polyline
     const denomX = Math.max(1, points.length - 1);
     const spanY = maxY - minY;
+    const xFor = (i) =>
+      spanStep > 0
+        ? padL + ((points[i].step - firstStep) / spanStep) * plotW
+        : padL + (i / denomX) * plotW;
 
     metricNames.forEach((name, idx) => {
       ctx.strokeStyle = PALETTE[idx % PALETTE.length];
@@ -149,7 +158,7 @@
           started = false;
           continue;
         }
-        const x = padL + (i / denomX) * plotW;
+        const x = xFor(i);
         const y = padT + (1 - (v - minY) / spanY) * plotH;
         if (!started) {
           ctx.moveTo(x, y);
@@ -160,6 +169,24 @@
       }
       ctx.stroke();
     });
+
+    if (targetStep !== null && spanStep > 0 && targetStep >= firstStep && targetStep <= maxStep) {
+      const tx = padL + ((targetStep - firstStep) / spanStep) * plotW;
+      ctx.save();
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 1.5;
+      if (ctx.setLineDash) ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(tx, padT);
+      ctx.lineTo(tx, padT + plotH);
+      ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      ctx.fillStyle = "#f59e0b";
+      ctx.font = "10px ui-monospace, monospace";
+      ctx.textAlign = tx > padL + plotW * 0.78 ? "right" : "left";
+      ctx.fillText(`target t=${targetStep}`, tx > padL + plotW * 0.78 ? tx - 4 : tx + 4, padT + 10);
+      ctx.restore();
+    }
 
     renderLegend();
   }
@@ -173,6 +200,15 @@
   function setMetricsList(specs) {
     metricNames = (specs || []).map((m) => m.name);
     points = [];
+    targetStep = null;
+    draw();
+  }
+
+  function setTargetStep(step) {
+    targetStep =
+      step !== null && step !== undefined && Number.isFinite(Number(step))
+        ? Number(step)
+        : null;
     draw();
   }
 
@@ -196,6 +232,7 @@
   window.MetricsChart = {
     init,
     setMetricsList,
+    setTargetStep,
     clear,
     push,
     draw,

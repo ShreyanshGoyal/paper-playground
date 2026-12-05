@@ -71,7 +71,39 @@
       };
     }
 
-    if (series.some((x) => Number.isNaN(x))) {
+    let firstPosInf = -1;
+    let firstNegInf = -1;
+    let firstNaN = -1;
+    for (let i = 0; i < series.length; i++) {
+      const x = series[i];
+      if (x === Infinity && firstPosInf === -1) firstPosInf = i;
+      else if (x === -Infinity && firstNegInf === -1) firstNegInf = i;
+      else if (Number.isNaN(x) && firstNaN === -1) firstNaN = i;
+    }
+
+    const divThreshold = Number(val);
+    if (
+      op === "gt" &&
+      Number.isFinite(divThreshold) &&
+      divThreshold >= 10 &&
+      firstPosInf !== -1 &&
+      (firstNaN === -1 || firstPosInf < firstNaN)
+    ) {
+      return {
+        claim_id: claim.id,
+        statement: claim.statement,
+        paper_ref: claim.paper_ref,
+        metric,
+        passed: true,
+        tooSlow: Boolean(result.tooSlow),
+        avgStepMs: result.avgStepMs || 0,
+        measured: firstNaN !== -1 ? "diverged to ∞ (then NaN)" : "diverged to ∞",
+        expected: `> ${divThreshold}`,
+        summary: `${metric} diverged to ∞ > ${divThreshold}`,
+      };
+    }
+
+    if (firstNaN !== -1) {
       return {
         claim_id: claim.id,
         statement: claim.statement,
@@ -85,23 +117,7 @@
       };
     }
 
-    const hasPosInf = series.some((x) => x === Infinity);
-    const hasNegInf = series.some((x) => x === -Infinity);
-    if (hasPosInf || hasNegInf) {
-      const divThreshold = Number(val);
-      if (op === "gt" && Number.isFinite(divThreshold) && divThreshold >= 10 && hasPosInf) {
-        return {
-          claim_id: claim.id,
-          statement: claim.statement,
-          paper_ref: claim.paper_ref,
-          metric,
-          passed: true,
-          tooSlow: Boolean(result.tooSlow),
-          measured: "diverged to ∞",
-          expected: `> ${divThreshold}`,
-          summary: `${metric} diverged to ∞ > ${divThreshold}`,
-        };
-      }
+    if (firstPosInf !== -1 || firstNegInf !== -1) {
       return {
         claim_id: claim.id,
         statement: claim.statement,
@@ -109,9 +125,9 @@
         metric,
         passed: false,
         tooSlow: Boolean(result.tooSlow),
-        measured: hasPosInf ? "Infinity" : "-Infinity",
+        measured: firstPosInf !== -1 ? "Infinity" : "-Infinity",
         expected: `${op}${val !== null && val !== undefined ? " " + JSON.stringify(val) : ""}`,
-        summary: `Unexpected ${hasPosInf ? "Infinity" : "-Infinity"} in ${metric}`,
+        summary: `Unexpected ${firstPosInf !== -1 ? "Infinity" : "-Infinity"} in ${metric}`,
       };
     }
 

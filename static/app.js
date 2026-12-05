@@ -183,13 +183,27 @@
     state.sliderRefs = {};
   }
 
+  function getSpecDefaults(spec) {
+    const defaults = {};
+    ((spec && spec.parameters) || []).forEach((p) => {
+      defaults[p.name] = Number(p.default);
+    });
+    return defaults;
+  }
+
   function applyParamsToUI(newParams) {
     if (!state.spec) return;
     (state.spec.parameters || []).forEach((p) => {
-      const val = newParams[p.name] !== undefined ? Number(newParams[p.name]) : p.default;
+      const val = newParams[p.name] !== undefined ? Number(newParams[p.name]) : Number(p.default);
       state.params[p.name] = val;
       const ref = state.sliderRefs[p.name];
       if (ref) {
+        if (Number.isFinite(val)) {
+          const curMin = Number(ref.input.min);
+          const curMax = Number(ref.input.max);
+          if (Number.isFinite(curMin) && val < curMin) ref.input.min = String(val);
+          if (Number.isFinite(curMax) && val > curMax) ref.input.max = String(val);
+        }
         ref.input.value = String(val);
         ref.valBadge.textContent = String(val);
       }
@@ -198,24 +212,28 @@
 
   function showClaimInSandbox(claim) {
     if (!state.spec || !state.code) return;
-    const merged = {};
-    (state.spec.parameters || []).forEach((p) => {
-      merged[p.name] = p.default;
-    });
+    const merged = getSpecDefaults(state.spec);
     Object.entries(claim.test?.param_overrides || {}).forEach(([k, v]) => {
       merged[k] = Number(v);
     });
+    const targetSteps = Math.min(Math.max(1, Number(claim.test?.steps || 100)), 2000);
     applyParamsToUI(merged);
     updateSeedLabel(42);
+    window.MetricsChart.setTargetStep(targetSteps);
     window.MetricsChart.clear();
-    window.SandboxHost.reset(state.params, 42);
+    window.SandboxHost.reset(state.params, 42, targetSteps);
     window.SandboxHost.play();
     setPlayingUI(true);
-    showBanner(`Showing ${claim.id} (${claim.paper_ref}) with seed 42.`);
+    showBanner(`Showing ${claim.id} (${claim.paper_ref}) with seed 42 (pauses at step ${targetSteps}).`);
   }
 
   function renderClaims(claims, verificationResults = null) {
     clearEl(claimsListEl);
+    if (!claims || !claims.length) {
+      claimsListEl.classList.add("empty-state");
+      claimsListEl.textContent = "No claims to verify.";
+      return;
+    }
     claimsListEl.classList.remove("empty-state");
 
     const byId = new Map();
@@ -327,6 +345,24 @@
     clearEl(slidersListEl);
     slidersListEl.classList.remove("empty-state");
     (spec.parameters || []).forEach((p) => {
+      const ovVals = [];
+      (spec.claims || []).forEach((c) => {
+        const ov = c.test?.param_overrides;
+        if (ov && ov[p.name] !== undefined && Number.isFinite(Number(ov[p.name]))) {
+          ovVals.push(Number(ov[p.name]));
+        }
+      });
+      const effMin = ovVals.length ? Math.min(Number(p.min), ...ovVals) : Number(p.min);
+      const effMax = ovVals.length ? Math.max(Number(p.max), ...ovVals) : Number(p.max);
+      const stepNum = Number(p.step);
+      const needsAnyStep =
+        !Number.isFinite(stepNum) ||
+        stepNum <= 0 ||
+        ovVals.some((v) => {
+          const ratio = (v - effMin) / stepNum;
+          return Math.abs(ratio - Math.round(ratio)) > 1e-6;
+        });
+
       const row = elWithText("div", "slider-row");
       row.title = `${p.meaning} (${p.paper_ref})`;
 
@@ -339,14 +375,15 @@
       const input = document.createElement("input");
       input.type = "range";
       input.className = "slider-input";
-      input.min = String(p.min);
-      input.max = String(p.max);
-      input.step = String(p.step);
+      input.min = String(effMin);
+      input.max = String(effMax);
+      input.step = needsAnyStep ? "any" : String(p.step);
       input.value = String(p.default);
       input.addEventListener("input", () => {
         const val = Number(input.value);
         state.params[p.name] = val;
         valBadge.textContent = String(val);
+        window.MetricsChart.setTargetStep(null);
         window.MetricsChart.clear();
         if (state.code) {
           window.SandboxHost.setParams(state.params);
@@ -355,9 +392,9 @@
       row.appendChild(input);
 
       const bounds = elWithText("div", "slider-bounds");
-      bounds.appendChild(elWithText("span", "", String(p.min)));
+      bounds.appendChild(elWithText("span", "", String(effMin)));
       bounds.appendChild(elWithText("span", "", p.paper_ref || ""));
-      bounds.appendChild(elWithText("span", "", String(p.max)));
+      bounds.appendChild(elWithText("span", "", String(effMax)));
       row.appendChild(bounds);
 
       slidersListEl.appendChild(row);
@@ -369,13 +406,15 @@
 
   function loadIntoSandbox(code, spec, autoPlay = true) {
     const pipe = window.PipelineDiagram;
+    const baseParams = getSpecDefaults(spec);
     pipe.setNode("sandbox", {
       state: "running",
       caption: "loading & checking budget...",
-      input: { seed: 42, params: state.params, code_lines: code.split("\n").length },
+      input: { seed: 42, params: baseParams, code_lines: code.split("\n").length },
       output: null,
     });
 
+    window.MetricsChart.setTargetStep(null);
     window.MetricsChart.clear();
     updateSeedLabel(42);
 
@@ -383,7 +422,7 @@
       let settled = false;
       window.SandboxHost.mountAndLoad(
         canvasStageEl,
-        { code, params: state.params, seed: 42 },
+        { code, params: state.params, base_params: baseParams, seed: 42 },
         {
           onReady: (budget) => {
             if (settled) return;
@@ -423,6 +462,10 @@
           onMetrics: (msg) => {
             window.MetricsChart.push(msg.step, msg.values);
           },
+          onPausedAtStep: (step) => {
+            setPlayingUI(false);
+            showBanner(`Paused at claim step t=${step} (seed 42). Press Play to continue.`);
+          },
           onError: (err) => {
             const msg = err?.message || "Sandbox runtime error";
             pipe.setNode("sandbox", {
@@ -447,6 +490,19 @@
     const labelPrefix = options.labelPrefix || "";
     const pipe = window.PipelineDiagram;
     const claims = spec.claims || [];
+    if (!claims.length) {
+      pipe.setNode("verify", {
+        state: "skipped",
+        caption: labelPrefix ? `${labelPrefix} · no claims to verify` : "no claims to verify",
+        input: [],
+        output: [],
+      });
+      state.verification = [];
+      renderClaims([], []);
+      return { allPass: true, noClaims: true, passedCount: 0, total: 0, results: [], anyTooSlow: false };
+    }
+
+    const baseParams = getSpecDefaults(spec);
     pipe.setNode("verify", {
       state: "running",
       caption: labelPrefix
@@ -458,7 +514,7 @@
 
     const results = [];
     for (const claim of claims) {
-      const raw = await window.SandboxHost.runClaim(claim.id, claim.test, 42);
+      const raw = await window.SandboxHost.runClaim(claim.id, claim.test, 42, baseParams);
       const evalRes = window.ClaimVerifier.evaluateClaim(claim, raw);
       results.push(evalRes);
     }
@@ -497,6 +553,9 @@
 
     while (true) {
       state.code = currentCode;
+      if (round > 0) {
+        applyParamsToUI(getSpecDefaults(spec));
+      }
       const loadRes = await loadIntoSandbox(currentCode, spec, false);
 
       let failures = [];
@@ -531,6 +590,7 @@
 
       if (!failures.length) {
         // Everything passed!
+        const noClaims = Boolean(verifySummary && (verifySummary.noClaims || verifySummary.total === 0));
         if (round === 0) {
           pipe.setNode("repair", { state: "skipped", caption: "repair 0/2 · not needed" });
         } else {
@@ -538,14 +598,18 @@
             round,
             resolved: true,
             title: `Round ${round} verified`,
-            meta: "all pass",
-            detail: `All ${verifySummary.total} claims passed after repair.`,
+            meta: noClaims ? "no claims" : "all pass",
+            detail: noClaims
+              ? "No claims to verify after repair."
+              : `All ${verifySummary.total} claims passed after repair.`,
           });
           renderRepairLog(state.repairLog);
         }
         pipe.setNode("ready", {
           state: "done",
-          caption: `${verifySummary.passedCount}/${verifySummary.total} claims pass`,
+          caption: noClaims
+            ? "ready · no claims to verify"
+            : `${verifySummary.passedCount}/${verifySummary.total} claims pass`,
           input: { rounds: round },
           output: { status: "ready", verification: verifySummary.results },
         });
@@ -738,9 +802,12 @@
 
     // Never trust stored pass/fail: re-verify all claims headlessly with seed 42 right now
     const fresh = await verifyAllClaimsHeadless(spec, { labelPrefix: "re-verified now" });
+    const noClaims = Boolean(fresh.noClaims || fresh.total === 0);
     pipe.setNode("ready", {
       state: fresh.allPass ? "done" : "failed",
-      caption: `${fresh.passedCount}/${fresh.total} claims pass (re-verified)`,
+      caption: noClaims
+        ? "ready · no claims to verify"
+        : `${fresh.passedCount}/${fresh.total} claims pass (re-verified)`,
       output: fresh.results,
     });
     window.SandboxHost.play();
@@ -757,7 +824,9 @@
       });
     }
     showBanner(
-      `Loaded from cache · $0.00 · re-verified now (${fresh.passedCount}/${fresh.total} claims pass).`,
+      noClaims
+        ? "Loaded from cache · $0.00 · no claims to verify."
+        : `Loaded from cache · $0.00 · re-verified now (${fresh.passedCount}/${fresh.total} claims pass).`,
       !fresh.allPass
     );
   }
@@ -999,10 +1068,12 @@
       if (regenerateBtn && state.arxivUrl) regenerateBtn.disabled = false;
 
       if (outcome.verifySummary) {
-        const { passedCount, total } = outcome.verifySummary;
+        const { passedCount, total, noClaims } = outcome.verifySummary;
         const okAll = passedCount === total;
         showBanner(
-          okAll
+          noClaims || total === 0
+            ? `Verified "${spec.title}": no claims to verify (${outcome.rounds} repair round${outcome.rounds === 1 ? "" : "s"}).`
+            : okAll
             ? `Verified "${spec.title}": ${passedCount}/${total} claims pass (${outcome.rounds} repair round${outcome.rounds === 1 ? "" : "s"}).`
             : `Completed with ${passedCount}/${total} claims passing after ${outcome.rounds} repair rounds.`,
           !okAll
@@ -1074,16 +1145,21 @@
       const loadRes = await loadIntoSandbox(code, spec, false);
       if (loadRes.ok) {
         const summary = await verifyAllClaimsHeadless(spec);
+        const noClaims = Boolean(summary.noClaims || summary.total === 0);
         pipe.setNode("repair", { state: "skipped", caption: "repair 0/2 · fixture" });
         pipe.setNode("ready", {
           state: summary.allPass ? "done" : "failed",
-          caption: `${summary.passedCount}/${summary.total} claims pass`,
+          caption: noClaims
+            ? "ready · no claims to verify"
+            : `${summary.passedCount}/${summary.total} claims pass`,
           output: summary.results,
         });
         window.SandboxHost.play();
         setPlayingUI(true);
         showBanner(
-          `Loaded fixture "${name}": ${summary.passedCount}/${summary.total} claims verified with seed 42 ($0.00).`,
+          noClaims
+            ? `Loaded fixture "${name}": no claims to verify ($0.00).`
+            : `Loaded fixture "${name}": ${summary.passedCount}/${summary.total} claims verified with seed 42 ($0.00).`,
           !summary.allPass
         );
       }
@@ -1111,8 +1187,9 @@
   resetBtn.addEventListener("click", () => {
     if (!state.code) return;
     updateSeedLabel(42);
+    window.MetricsChart.setTargetStep(null);
     window.MetricsChart.clear();
-    window.SandboxHost.reset(state.params, 42);
+    window.SandboxHost.reset(state.params, 42, null);
   });
 
   speedSelect.addEventListener("change", () => {
@@ -1123,8 +1200,9 @@
     if (!state.code) return;
     const nextSeed = Math.floor(Math.random() * 90000) + 100;
     updateSeedLabel(nextSeed);
+    window.MetricsChart.setTargetStep(null);
     window.MetricsChart.clear();
-    window.SandboxHost.reset(state.params, nextSeed);
+    window.SandboxHost.reset(state.params, nextSeed, null);
   });
 
   if (regenerateBtn) {
