@@ -66,6 +66,226 @@
     while (el.firstChild) el.removeChild(el.firstChild);
   }
 
+  const MATH_GREEK = {
+    alpha: "α",
+    beta: "β",
+    gamma: "γ",
+    delta: "δ",
+    epsilon: "ε",
+    eta: "η",
+    theta: "θ",
+    lambda: "λ",
+    mu: "μ",
+    sigma: "σ",
+    tau: "τ",
+    pi: "π",
+  };
+
+  function readBalanced(str, startIdx, openCh, closeCh) {
+    if (str[startIdx] !== openCh) return null;
+    let depth = 0;
+    for (let i = startIdx; i < str.length; i++) {
+      if (str[i] === openCh) depth += 1;
+      else if (str[i] === closeCh) {
+        depth -= 1;
+        if (depth === 0) {
+          return { content: str.slice(startIdx + 1, i), endIdx: i + 1 };
+        }
+      }
+    }
+    return null;
+  }
+
+  function appendMathSup(parent, innerText) {
+    const sup = document.createElement("sup");
+    sup.appendChild(formatMathInline(innerText));
+    parent.appendChild(sup);
+  }
+
+  function appendMathSub(parent, innerText) {
+    const sub = document.createElement("sub");
+    sub.appendChild(formatMathInline(innerText));
+    parent.appendChild(sub);
+  }
+
+  function formatMathInline(rawStmt) {
+    const frag = document.createDocumentFragment();
+    const s = String(rawStmt)
+      .replace(/\|\|([^|]+)\|\|/g, "‖$1‖")
+      .replace(/\bsqrt\(/g, "√(")
+      .replace(/<=/g, "≤")
+      .replace(/>=/g, "≥")
+      .replace(/!=/g, "≠")
+      .replace(/->/g, "→")
+      .replace(/@/g, "·")
+      .replace(/ \* /g, " · ")
+      .replace(/\s*\^\s*/g, "^");
+
+    let textBuf = "";
+    const flushText = () => {
+      if (textBuf) {
+        frag.appendChild(document.createTextNode(textBuf));
+        textBuf = "";
+      }
+    };
+
+    let i = 0;
+    while (i < s.length) {
+      const ch = s[i];
+
+      // Superscripts: ^{...}, ^(...), or ^token
+      if (ch === "^") {
+        if (s[i + 1] === "{") {
+          const blk = readBalanced(s, i + 1, "{", "}");
+          if (blk) {
+            flushText();
+            appendMathSup(frag, blk.content);
+            i = blk.endIdx;
+            continue;
+          }
+        } else if (s[i + 1] === "(") {
+          const blk = readBalanced(s, i + 1, "(", ")");
+          if (blk) {
+            flushText();
+            appendMathSup(frag, blk.content);
+            i = blk.endIdx;
+            continue;
+          }
+        } else {
+          const tokMatch = s.slice(i + 1).match(/^-?[A-Za-z0-9_]+/);
+          if (tokMatch) {
+            flushText();
+            appendMathSup(frag, tokMatch[0]);
+            i += 1 + tokMatch[0].length;
+            continue;
+          }
+        }
+        textBuf += ch;
+        i += 1;
+        continue;
+      }
+
+      // Identifiers (with optional single-letter / Greek subscripts, plus sum_{...}/sum_m)
+      if (/[A-Za-z]/.test(ch)) {
+        const idMatch = s.slice(i).match(/^[A-Za-z][A-Za-z0-9_]*/);
+        const ident = idMatch ? idMatch[0] : ch;
+        const nextIdx = i + ident.length;
+
+        // Check sum_{...} or sum_<token>
+        if (ident === "sum_" && s[nextIdx] === "{") {
+          const blk = readBalanced(s, nextIdx, "{", "}");
+          if (blk) {
+            flushText();
+            frag.appendChild(document.createTextNode("Σ"));
+            appendMathSub(frag, blk.content);
+            i = blk.endIdx;
+            continue;
+          }
+        }
+        if (ident.startsWith("sum_") && ident.length > 4) {
+          flushText();
+          frag.appendChild(document.createTextNode("Σ"));
+          appendMathSub(frag, ident.slice(4));
+          i = nextIdx;
+          continue;
+        }
+
+        const uIdx = ident.indexOf("_");
+        if (uIdx !== -1) {
+          const base = ident.slice(0, uIdx);
+          const rest = ident.slice(uIdx + 1);
+          const greekBase = Object.prototype.hasOwnProperty.call(MATH_GREEK, base)
+            ? MATH_GREEK[base]
+            : null;
+          const eligibleBase = base.length === 1 || greekBase !== null;
+
+          if (eligibleBase && rest === "" && s[nextIdx] === "{") {
+            const blk = readBalanced(s, nextIdx, "{", "}");
+            if (blk) {
+              flushText();
+              frag.appendChild(document.createTextNode(greekBase || base));
+              appendMathSub(frag, blk.content);
+              i = blk.endIdx;
+              continue;
+            }
+          } else if (eligibleBase && rest !== "") {
+            flushText();
+            frag.appendChild(document.createTextNode(greekBase || base));
+            appendMathSub(frag, rest);
+            i = nextIdx;
+            continue;
+          }
+          // Multi-letter non-Greek identifier (e.g. learning_rate, scale_exp, dZ_ij) stays intact
+          textBuf += ident;
+          i = nextIdx;
+          continue;
+        }
+
+        if (Object.prototype.hasOwnProperty.call(MATH_GREEK, ident)) {
+          textBuf += MATH_GREEK[ident];
+        } else {
+          textBuf += ident;
+        }
+        i = nextIdx;
+        continue;
+      }
+
+      // Closing delimiter subscript, e.g. ||Y - Y_target||_F^2 -> ‖...‖_F^2
+      if ((ch === "‖" || ch === ")" || ch === "]") && s[i + 1] === "_") {
+        if (s[i + 2] === "{") {
+          const blk = readBalanced(s, i + 2, "{", "}");
+          if (blk) {
+            textBuf += ch;
+            flushText();
+            appendMathSub(frag, blk.content);
+            i = blk.endIdx;
+            continue;
+          }
+        } else {
+          const tokMatch = s.slice(i + 2).match(/^[A-Za-z0-9]+/);
+          if (tokMatch) {
+            textBuf += ch;
+            flushText();
+            appendMathSub(frag, tokMatch[0]);
+            i += 2 + tokMatch[0].length;
+            continue;
+          }
+        }
+      }
+
+      textBuf += ch;
+      i += 1;
+    }
+
+    flushText();
+    return frag;
+  }
+
+  function formatPseudoMath(rawText) {
+    const outer = document.createDocumentFragment();
+    try {
+      const parts = String(rawText || "")
+        .split(";")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (!parts.length) {
+        outer.appendChild(document.createTextNode(String(rawText || "")));
+        return outer;
+      }
+      parts.forEach((stmt) => {
+        const lineDiv = document.createElement("div");
+        lineDiv.className = "rule-line";
+        lineDiv.appendChild(formatMathInline(stmt));
+        outer.appendChild(lineDiv);
+      });
+      return outer;
+    } catch (_err) {
+      const fallback = document.createDocumentFragment();
+      fallback.appendChild(document.createTextNode(String(rawText || "")));
+      return fallback;
+    }
+  }
+
   function elWithText(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -393,7 +613,11 @@
       top.appendChild(createPaperRefEl(r.paper_ref || "p.1"));
       card.appendChild(top);
       if (r.pseudo_code) {
-        card.appendChild(elWithText("div", "rule-code", r.pseudo_code));
+        const codeBox = document.createElement("div");
+        codeBox.className = "rule-code";
+        codeBox.title = r.pseudo_code;
+        codeBox.appendChild(formatPseudoMath(r.pseudo_code));
+        card.appendChild(codeBox);
       }
       rulesListEl.appendChild(card);
     });

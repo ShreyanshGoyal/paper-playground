@@ -299,10 +299,13 @@ code {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
 }
 
 .panel {
   padding: 14px 16px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .panel-header {
@@ -439,7 +442,7 @@ select {
 
 @media (max-width: 1180px) {
   .workspace-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .progress-bar {
     grid-template-columns: repeat(3, 1fr);
@@ -467,6 +470,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .param-item,
@@ -477,6 +481,8 @@ select {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 9px 11px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .item-top {
@@ -523,14 +529,38 @@ select {
 
 .rule-code {
   margin-top: 5px;
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
+  font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", "Times New Roman", serif;
+  font-size: 0.95rem;
+  line-height: 1.7;
   color: #cbd5e1;
   background: var(--surface-alt);
-  padding: 5px 8px;
+  padding: 6px 10px;
   border-radius: 6px;
-  white-space: pre-wrap;
-  word-break: break-word;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.rule-code .rule-line {
+  white-space: nowrap;
+}
+
+.rule-code sub,
+.rule-code sup {
+  font-size: 0.7em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+}
+
+.rule-code sup {
+  top: -0.45em;
+}
+
+.rule-code sub {
+  bottom: -0.25em;
 }
 
 .claim-check-line {
