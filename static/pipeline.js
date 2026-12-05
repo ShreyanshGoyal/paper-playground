@@ -52,6 +52,35 @@
   let drawerCloseBtn = null;
   let costTotalEl = null;
   let costOverrideLabel = null;
+  const runningTimers = new Map();
+
+  function stopNodeTimer(id) {
+    const entry = runningTimers.get(id);
+    if (entry) {
+      window.clearInterval(entry.intervalId);
+      runningTimers.delete(id);
+    }
+  }
+
+  function stopAllTimers() {
+    runningTimers.forEach((entry) => window.clearInterval(entry.intervalId));
+    runningTimers.clear();
+  }
+
+  function startNodeTimer(id, baseCaption) {
+    stopNodeTimer(id);
+    const startedAt = Date.now();
+    const intervalId = window.setInterval(() => {
+      if (!nodeStore[id] || nodeStore[id].state !== "running") {
+        stopNodeTimer(id);
+        return;
+      }
+      const sec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+      nodeStore[id].caption = `${baseCaption} · ${sec} s`;
+      renderNode(id);
+    }, 1000);
+    runningTimers.set(id, { intervalId, startedAt, baseCaption });
+  }
 
   function formatCost(usd) {
     const n = Number(usd || 0);
@@ -413,6 +442,7 @@
   }
 
   function reset() {
+    stopAllTimers();
     repairRound = 0;
     costOverrideLabel = null;
     Object.keys(NODE_META).forEach((id) => {
@@ -432,6 +462,12 @@
   function setNode(id, updates = {}) {
     if (!nodeStore[id]) return;
     Object.assign(nodeStore[id], updates);
+    if (updates.state === "running") {
+      const base = (updates.caption || nodeStore[id].caption || "running").replace(/\s*·\s*\d+\s*s$/, "");
+      startNodeTimer(id, base);
+    } else if (updates.state !== undefined) {
+      stopNodeTimer(id);
+    }
     renderNode(id);
     updateTotalCost();
     drawEdges();

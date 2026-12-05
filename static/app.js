@@ -35,6 +35,7 @@
   const state = {
     spec: null,
     code: null,
+    specSig: null,
     codeSig: null,
     paperKey: null,
     arxivUrl: "",
@@ -638,18 +639,21 @@
   }
 
   async function saveRunToServer(spec, finalCode, verifySummary) {
-    if (!state.paperKey || !state.codeSig) return;
+    if (!state.paperKey || !state.specSig) return;
+    const isRejected = Boolean(spec.gate && spec.gate.simulatable === false);
+    if (!isRejected && !state.codeSig) return;
     try {
       await fetch("/api/runs/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           paper_key: state.paperKey,
-          code_sig: state.codeSig,
+          spec_sig: state.specSig,
+          code_sig: isRejected ? null : state.codeSig,
           arxiv_url: state.arxivUrl || null,
           model: state.model,
           spec,
-          code: finalCode,
+          code: isRejected ? "" : finalCode,
           verification: state.verification,
           repair_log: state.repairLog,
           trace: window.PipelineDiagram.getSnapshot(),
@@ -675,9 +679,10 @@
   async function hydrateCachedRun(savedRun, paperKey) {
     const pipe = window.PipelineDiagram;
     const spec = savedRun.spec;
-    const code = savedRun.code;
+    const code = savedRun.code || "";
     state.spec = spec;
-    state.code = code;
+    state.code = code || null;
+    state.specSig = null;
     state.codeSig = null;
     state.paperKey = paperKey;
     state.model = savedRun.model;
@@ -685,14 +690,32 @@
     state.verification = savedRun.verification || [];
     state.repairLog = savedRun.repair_log || [];
 
-    renderSpec(spec);
-    renderClaims(spec.claims || [], state.verification);
-    renderRepairLog(state.repairLog);
-
     if (Array.isArray(savedRun.trace) && savedRun.trace.length) {
       await pipe.replayTrace(savedRun.trace, 100);
     }
     pipe.setCostOverrideLabel("loaded from cache · $0.00");
+
+    // Gate-rejected cached demo (e.g. GPT-3)
+    const gate = spec.gate || { simulatable: true };
+    if (gate.simulatable === false) {
+      resetSpecPanels(
+        spec.title || "Paper not simulatable at toy scale",
+        `${gate.reason} Closest toy mechanism: ${gate.closest_toy_mechanism || "N/A"}`
+      );
+      resetStagePlaceholder(
+        "Stopped at Toy-Scale Gate",
+        gate.reason || "Paper requires large-scale compute or lacks a toy dynamical model."
+      );
+      setControlsEnabled(false);
+      setPlayingUI(false);
+      if (regenerateBtn) regenerateBtn.disabled = !state.arxivUrl;
+      showBanner(`Loaded from cache · $0.00 · Gate stopped: ${gate.reason}`, true);
+      return;
+    }
+
+    renderSpec(spec);
+    renderClaims(spec.claims || [], state.verification);
+    renderRepairLog(state.repairLog);
 
     const loadRes = await loadIntoSandbox(code, spec, false);
     if (regenerateBtn) {
@@ -772,6 +795,8 @@
 
     state.busy = true;
     state.code = null;
+    state.specSig = null;
+    state.codeSig = null;
     state.arxivUrl = file ? "" : url;
     runBtn.disabled = true;
     if (regenerateBtn) regenerateBtn.disabled = true;
@@ -836,6 +861,7 @@
       }
 
       state.paperKey = specPayload.paper_key;
+      state.specSig = specPayload.spec_sig;
       state.model = specPayload.model;
 
       // Full server-side RunCache hit!
@@ -896,6 +922,10 @@
           "Stopped at Toy-Scale Gate",
           gate.reason || "Paper requires large-scale compute or lacks a toy dynamical model."
         );
+        state.verification = [];
+        state.repairLog = [];
+        await saveRunToServer(spec, "", null);
+        if (regenerateBtn && state.arxivUrl) regenerateBtn.disabled = false;
         showBanner(`Gate stopped: ${gate.reason} Closest toy mechanism: ${gate.closest_toy_mechanism}`, true);
         return;
       }
@@ -1142,14 +1172,44 @@
     }
   });
 
+  async function runDemoExample(key, arxivUrl) {
+    if (state.busy) return;
+    state.busy = true;
+    state.arxivUrl = arxivUrl;
+    runBtn.disabled = true;
+    if (regenerateBtn) regenerateBtn.disabled = true;
+    setControlsEnabled(false);
+    setPlayingUI(false);
+    hideBanner();
+    window.PipelineDiagram.reset();
+
+    try {
+      const resp = await fetch(`/api/cache/${encodeURIComponent(key)}`);
+      if (resp.ok) {
+        const cachedRun = await resp.json();
+        await hydrateCachedRun(cachedRun, cachedRun.paper_key || key);
+        state.busy = false;
+        runBtn.disabled = false;
+        return;
+      }
+    } catch (_err) {
+      // Fall back to live pipeline if demo_cache does not contain this key yet
+    }
+
+    state.busy = false;
+    runBtn.disabled = false;
+    await runPipeline(arxivUrl, { force: false });
+  }
+
   exampleButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-key") || "";
       const arxivUrl = btn.getAttribute("data-arxiv") || "";
       arxivInput.value = arxivUrl;
       state.droppedFile = null;
       pdfInput.value = "";
       pdfLabel.textContent = "Drop or choose PDF";
-      runPipeline(arxivUrl, { force: false });
+      runDemoExample(key, arxivUrl);
     });
   });
 

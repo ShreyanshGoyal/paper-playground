@@ -115,6 +115,7 @@ class GeminiCallMeta(BaseModel):
 class SpecResponse(BaseModel):
     spec: PaperSpec
     paper_key: str
+    spec_sig: str
     cached: bool = False
     cached_run: Optional[Dict[str, Any]] = None
     model: str
@@ -183,11 +184,12 @@ class RepairResponse(BaseModel):
 
 class SaveRunRequest(BaseModel):
     paper_key: str
-    code_sig: str
+    spec_sig: str
+    code_sig: Optional[str] = None
     arxiv_url: Optional[str] = None
     model: Optional[str] = None
     spec: PaperSpec
-    code: str
+    code: str = ""
     verification: List[Dict[str, Any]] = Field(default_factory=list)
     repair_log: List[Dict[str, Any]] = Field(default_factory=list)
     trace: List[Dict[str, Any]] = Field(default_factory=list)

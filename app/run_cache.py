@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -91,3 +92,67 @@ class RunCache:
         path.write_text(serialized, encoding="utf-8")
         logger.info("Local run cache SAVED: %s", path)
         return key
+
+    def spend_key_today(self) -> str:
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        return f"meta/spend-{day}.json"
+
+    def get_daily_spend(self) -> float:
+        key = self.spend_key_today()
+        if self.backend_name() == "gcs":
+            try:
+                blob = self._get_gcs_bucket().blob(key)
+                if not blob.exists():
+                    return 0.0
+                data = json.loads(blob.download_as_text(encoding="utf-8"))
+                return float(data.get("total_usd", 0.0))
+            except Exception as exc:
+                logger.warning("GCS daily spend read error (%s): %s", key, exc)
+                return 0.0
+
+        path = self.local_dir / key
+        if not path.is_file():
+            return 0.0
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return float(data.get("total_usd", 0.0))
+        except Exception as exc:
+            logger.warning("Local daily spend read error (%s): %s", path, exc)
+            return 0.0
+
+    def add_daily_spend(self, delta_usd: float, stage: str, model: str) -> float:
+        key = self.spend_key_today()
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        current = {"date": day, "total_usd": 0.0, "calls": 0}
+
+        if self.backend_name() == "gcs":
+            try:
+                blob = self._get_gcs_bucket().blob(key)
+                if blob.exists():
+                    current = json.loads(blob.download_as_text(encoding="utf-8"))
+                current["total_usd"] = round(float(current.get("total_usd", 0.0)) + max(0.0, float(delta_usd)), 6)
+                current["calls"] = int(current.get("calls", 0)) + 1
+                current["last_stage"] = stage
+                current["last_model"] = model
+                current["updated_at"] = datetime.now(timezone.utc).isoformat()
+                blob.upload_from_string(json.dumps(current, indent=2), content_type="application/json")
+                return float(current["total_usd"])
+            except Exception as exc:
+                logger.warning("GCS daily spend write error (%s): %s", key, exc)
+                return float(current.get("total_usd", 0.0))
+
+        path = self.local_dir / key
+        try:
+            if path.is_file():
+                current = json.loads(path.read_text(encoding="utf-8"))
+            current["total_usd"] = round(float(current.get("total_usd", 0.0)) + max(0.0, float(delta_usd)), 6)
+            current["calls"] = int(current.get("calls", 0)) + 1
+            current["last_stage"] = stage
+            current["last_model"] = model
+            current["updated_at"] = datetime.now(timezone.utc).isoformat()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(current, indent=2), encoding="utf-8")
+            return float(current["total_usd"])
+        except Exception as exc:
+            logger.warning("Local daily spend write error (%s): %s", path, exc)
+            return float(current.get("total_usd", 0.0))

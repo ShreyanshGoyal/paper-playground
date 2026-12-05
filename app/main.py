@@ -55,14 +55,31 @@ DEV_CACHE_DIR = BASE_DIR / "dev_cache"
 FIXTURES_DIR = BASE_DIR / "tests" / "fixtures"
 
 SPEC_COOLDOWN_SECONDS = 60.0
+IP_HOURLY_LIMIT = 6
 run_cache = RunCache(DEV_CACHE_DIR / "runs")
+
+DEMO_CACHE_ALIASES = {
+    "adam": "adam",
+    "1412.6980": "adam",
+    "arxiv-1412.6980": "adam",
+    "clr": "clr",
+    "1506.01186": "clr",
+    "arxiv-1506.01186": "clr",
+    "nucleus": "nucleus",
+    "1904.09751": "nucleus",
+    "arxiv-1904.09751": "nucleus",
+    "gpt3": "gpt3",
+    "2005.14165": "gpt3",
+    "arxiv-2005.14165": "gpt3",
+}
 
 # In-memory caches & rate-limit state (stateless-safe per Cloud Run instance)
 SPEC_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 CODE_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 LAST_SPEC_CALL_TS: dict[str, float] = {}
+IP_FRESH_RUN_TS: dict[str, list[float]] = {}
 
-app = FastAPI(title="Paper-to-Playground", version="0.3.1")
+app = FastAPI(title="Paper-to-Playground", version="0.4.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -119,6 +136,71 @@ def sign_code(paper_key: str, code: str) -> str:
         f"{paper_key}\n{code}".encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
+
+
+def sign_spec(paper_key: str, spec: PaperSpec) -> str:
+    canonical = json.dumps(spec.model_dump(), sort_keys=True, separators=(",", ":"))
+    return hmac.new(
+        _signing_key(),
+        f"{paper_key}\n{canonical}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _daily_spend_cap() -> float:
+    try:
+        return float(os.getenv("DAILY_SPEND_CAP_USD", "8"))
+    except ValueError:
+        return 8.0
+
+
+def _client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "unknown"
+
+
+def _enforce_spend_cap_sync() -> None:
+    cap = _daily_spend_cap()
+    if cap <= 0:
+        return
+    spent = run_cache.get_daily_spend()
+    if spent >= cap:
+        raise HTTPException(
+            status_code=429,
+            detail="Daily demo budget reached, try a cached paper",
+        )
+
+
+def _enforce_ip_hourly_limit(request: Request) -> None:
+    ip = _client_ip(request)
+    now = time.monotonic()
+    recent = [ts for ts in IP_FRESH_RUN_TS.get(ip, []) if (now - ts) < 3600.0]
+    if len(recent) >= IP_HOURLY_LIMIT:
+        IP_FRESH_RUN_TS[ip] = recent
+        raise HTTPException(
+            status_code=429,
+            detail="Hourly limit reached (6 fresh runs/hour per IP). Try a cached example paper.",
+        )
+    recent.append(now)
+    IP_FRESH_RUN_TS[ip] = recent
+
+
+def _read_demo_cache_by_key(paper_key: str) -> dict[str, Any] | None:
+    alias = DEMO_CACHE_ALIASES.get(paper_key.strip().lower())
+    if not alias:
+        return None
+    path = DEMO_CACHE_DIR / f"{alias}.json"
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.warning("Failed reading demo_cache %s: %s", path, exc)
+        return None
 
 
 def sign_trace(paper_key: str, stage: str, model: str, cost_usd: float, ms: int) -> str:
@@ -194,12 +276,15 @@ async def index() -> FileResponse:
 @app.get("/health")
 async def health() -> dict[str, Any]:
     """Health check and runtime configuration summary."""
+    daily_spend = await run_in_threadpool(run_cache.get_daily_spend)
     return {
         "status": "ok",
         "service": "paper-to-playground",
-        "milestone": "M3",
+        "milestone": "M4",
         "prompt_version": PROMPT_VERSION,
         "cache_backend": run_cache.backend_name(),
+        "daily_spend_usd": round(daily_spend, 4),
+        "daily_spend_cap_usd": _daily_spend_cap(),
         "gemini_key_configured": bool(os.getenv("GEMINI_API_KEY")),
         "models": {
             "spec": os.getenv("MODEL_SPEC", MODEL_SPEC),
@@ -207,6 +292,26 @@ async def health() -> dict[str, Any]:
             "fast": os.getenv("MODEL_FAST", MODEL_FAST),
         },
     }
+
+
+@app.get("/api/cache/{paper_key}")
+async def get_demo_cache(paper_key: str) -> dict[str, Any]:
+    """Return a pre-generated demo run from the committed /demo_cache folder."""
+    raw_key = paper_key.strip().lower()
+    alias = DEMO_CACHE_ALIASES.get(raw_key)
+    if not alias:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", paper_key):
+            raise HTTPException(status_code=400, detail="Invalid paper_key.")
+        alias = paper_key
+    path = DEMO_CACHE_DIR / f"{alias}.json"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"Demo cache '{paper_key}' not found.")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["source"] = "demo_cache"
+        return data
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed reading demo cache '{paper_key}': {exc}") from exc
 
 
 @app.post("/api/spec", response_model=SpecResponse)
@@ -267,15 +372,20 @@ async def create_spec(request: Request) -> SpecResponse:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # Server-side completed-run cache check BEFORE PDF download or Gemini calls
+    # Server-side completed-run cache (GCS/local) + committed demo_cache fallback BEFORE PDF/Gemini
     if not force and not bypass_cache:
         saved_run = await run_in_threadpool(run_cache.get_run, paper_key, active_model, PROMPT_VERSION)
+        cache_source = run_cache.backend_name()
+        if saved_run is None:
+            saved_run = _read_demo_cache_by_key(paper_key)
+            cache_source = "demo_cache"
         if saved_run is not None and "spec" in saved_run:
             saved_spec = PaperSpec.model_validate(saved_run["spec"])
-            purpose = f"Loaded full run from cache ({run_cache.backend_name()})"
+            purpose = f"Loaded full run from cache ({cache_source})"
             return SpecResponse(
                 spec=saved_spec,
                 paper_key=paper_key,
+                spec_sig=sign_spec(paper_key, saved_spec),
                 cached=True,
                 cached_run=saved_run,
                 model=saved_run.get("model", active_model),
@@ -316,6 +426,7 @@ async def create_spec(request: Request) -> SpecResponse:
             return SpecResponse(
                 spec=cached_entry["spec"],
                 paper_key=paper_key,
+                spec_sig=sign_spec(paper_key, cached_entry["spec"]),
                 cached=True,
                 model=cached_entry["model"],
                 purpose=purpose,
@@ -328,6 +439,10 @@ async def create_spec(request: Request) -> SpecResponse:
                 ),
                 trace=_trace_from_meta(cached_entry, paper_key=paper_key, cached=True),
             )
+
+    # Enforce global spend cap + per-IP hourly limit before fresh PDF/Gemini work
+    await run_in_threadpool(_enforce_spend_cap_sync)
+    _enforce_ip_hourly_limit(request)
 
     if pdf_bytes is None:
         try:
@@ -383,10 +498,12 @@ async def create_spec(request: Request) -> SpecResponse:
             "spec": spec.model_dump(),
         },
     )
+    await run_in_threadpool(run_cache.add_daily_spend, meta["cost_usd"], meta["stage"], meta["model"])
 
     return SpecResponse(
         spec=spec,
         paper_key=paper_key,
+        spec_sig=sign_spec(paper_key, spec),
         cached=False,
         model=meta["model"],
         purpose=meta["purpose"],
@@ -447,6 +564,7 @@ async def create_code(req: CodeRequest, request: Request) -> CodeResponse:
                 trace=_trace_from_meta(cached, paper_key=key_id, cached=True),
             )
 
+    await run_in_threadpool(_enforce_spend_cap_sync)
     logger.info("Generating simulation code for %r (key=%s, model=%s)", req.spec.title, key_id, active_model)
     try:
         code, meta = await run_in_threadpool(generate_sim_code, req.spec)
@@ -471,6 +589,7 @@ async def create_code(req: CodeRequest, request: Request) -> CodeResponse:
     }
     CODE_CACHE[cache_key] = entry
     _write_dev_cache(dev_path, entry)
+    await run_in_threadpool(run_cache.add_daily_spend, meta["cost_usd"], meta["stage"], meta["model"])
 
     return CodeResponse(
         code=code,
@@ -501,6 +620,7 @@ async def repair_code(req: RepairRequest) -> RepairResponse:
     if not req.failures:
         raise HTTPException(status_code=400, detail="Provide at least one failure to repair.")
 
+    await run_in_threadpool(_enforce_spend_cap_sync)
     logger.info("Repairing simulation for %r (round %d/2, %d failure(s))", req.spec.title, req.round, len(req.failures))
     try:
         repaired_code, fix_summary, meta = await run_in_threadpool(
@@ -512,6 +632,8 @@ async def repair_code(req: RepairRequest) -> RepairResponse:
             status_code=500,
             detail=f"Gemini repair failed: {exc}",
         ) from exc
+
+    await run_in_threadpool(run_cache.add_daily_spend, meta["cost_usd"], meta["stage"], meta["model"])
 
     return RepairResponse(
         code=repaired_code,
@@ -533,13 +655,20 @@ async def repair_code(req: RepairRequest) -> RepairResponse:
 
 @app.post("/api/runs/save")
 async def save_completed_run(req: SaveRunRequest) -> dict[str, Any]:
-    """Save a completed run after verifying server-issued HMAC code_sig and signed trace costs."""
-    if not req.paper_key or not req.code_sig:
-        raise HTTPException(status_code=403, detail="Missing paper_key or code_sig.")
+    """Save a completed run after verifying server-issued HMAC spec_sig, code_sig, and signed trace costs."""
+    if not req.paper_key or not req.spec_sig:
+        raise HTTPException(status_code=403, detail="Missing paper_key or spec_sig.")
 
-    expected_sig = sign_code(req.paper_key, req.code)
-    if not hmac.compare_digest(req.code_sig, expected_sig):
-        raise HTTPException(status_code=403, detail="Invalid code_sig.")
+    if not hmac.compare_digest(req.spec_sig, sign_spec(req.paper_key, req.spec)):
+        raise HTTPException(status_code=403, detail="Invalid spec_sig.")
+
+    is_gate_rejected = bool(req.spec.gate and req.spec.gate.simulatable is False)
+    if is_gate_rejected:
+        if req.code:
+            raise HTTPException(status_code=403, detail="Gate-rejected runs cannot include simulation code.")
+    else:
+        if not req.code_sig or not hmac.compare_digest(req.code_sig, sign_code(req.paper_key, req.code)):
+            raise HTTPException(status_code=403, detail="Invalid code_sig.")
 
     active_model = os.getenv("MODEL_SPEC", MODEL_SPEC)
     verified_cost = _recompute_signed_cost(req.paper_key, req.trace)
