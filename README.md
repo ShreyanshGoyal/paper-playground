@@ -103,6 +103,13 @@ Every Gemini call uses the `google-genai` Python SDK **Interactions API** (`clie
 
 ---
 
+## Related Work
+
+- **PaperVoyager** (`arXiv:2603.22999`) builds interactive web apps from research papers as a research system; **Paper2Sim** checks a single claim with a Python simulation; **Paper2Code** generates full code repositories.
+- **Paper-to-Playground (ours)**: multi-claim numeric checks with seeded determinism (`mulberry32(42)`), an automatic self-repair loop (max 2 rounds), an honesty gate that refuses non-simulatable papers, a toy-scale browser compute budget (`<=10k` state numbers, `<2 ms/step`, `<=2,000` steps), and HMAC-signed, re-verified caching.
+
+---
+
 ## Run Locally
 
 ```bash
