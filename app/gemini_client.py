@@ -10,8 +10,13 @@ from typing import Any, Optional
 
 from google import genai
 
-from app.prompts import SPEC_SYSTEM_INSTRUCTION, SPEC_USER_PROMPT
-from app.schemas import PaperSpec, RawPaperSpec
+from app.prompts import (
+    CODE_SYSTEM_INSTRUCTION,
+    SPEC_SYSTEM_INSTRUCTION,
+    SPEC_USER_PROMPT,
+    build_code_user_prompt,
+)
+from app.schemas import PaperSpec, RawCodeOutput, RawPaperSpec
 
 logger = logging.getLogger("paper_playground.gemini")
 
@@ -172,3 +177,41 @@ def extract_spec_from_pdf(pdf_bytes: bytes) -> tuple[PaperSpec, dict]:
 
     raw_spec = RawPaperSpec.model_validate_json(raw_text)
     return raw_spec.to_canonical(), meta
+
+
+def _strip_code_fences(code: str) -> str:
+    """Remove accidental markdown code fences around generated JS."""
+    text = code.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    return text
+
+
+def generate_sim_code(spec: PaperSpec) -> tuple[str, dict]:
+    """Generate self-contained Canvas 2D simulation JS from a PaperSpec."""
+    primary = os.getenv("MODEL_CODE", "gemini-4-neon")
+    fallback = os.getenv("MODEL_FAST", "gemini-4-hydrogen")
+
+    raw_text, meta = create_interaction_text(
+        stage="write_code",
+        primary_model=primary,
+        fallback_model=fallback,
+        purpose="Generate Canvas 2D simulation code",
+        system_instruction=CODE_SYSTEM_INSTRUCTION,
+        input_payload=build_code_user_prompt(spec),
+        json_schema=RawCodeOutput.model_json_schema(),
+        thinking_level="medium",
+    )
+
+    parsed = RawCodeOutput.model_validate_json(raw_text)
+    code = _strip_code_fences(parsed.code)
+    if "createSim" not in code or "render" not in code:
+        raise RuntimeError("Generated code is missing required createSim() or render() function.")
+    if "Math.random" in code:
+        logger.warning("Generated code contains Math.random(); sandbox/repair may need to enforce rand().")
+    return code, meta

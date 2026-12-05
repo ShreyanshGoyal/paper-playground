@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from pathlib import Path
@@ -14,9 +15,9 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.gemini_client import extract_spec_from_pdf
+from app.gemini_client import extract_spec_from_pdf, generate_sim_code
 from app.paper import fetch_arxiv_pdf, validate_uploaded_pdf
-from app.schemas import GeminiCallMeta, SpecResponse, TraceInfo
+from app.schemas import CodeRequest, CodeResponse, GeminiCallMeta, SpecResponse, TraceInfo
 
 load_dotenv()
 logging.basicConfig(
@@ -35,8 +36,9 @@ DEMO_CACHE_DIR = BASE_DIR / "demo_cache"
 
 # In-memory cache (stateless-safe across a warm Cloud Run instance; never relies on local disk writes)
 SPEC_CACHE: dict[str, dict[str, Any]] = {}
+CODE_CACHE: dict[str, dict[str, Any]] = {}
 
-app = FastAPI(title="Paper-to-Playground", version="0.2.0")
+app = FastAPI(title="Paper-to-Playground", version="0.3.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -52,7 +54,7 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "paper-to-playground",
-        "milestone": "M1",
+        "milestone": "M2",
         "gemini_key_configured": bool(os.getenv("GEMINI_API_KEY")),
         "models": {
             "spec": os.getenv("MODEL_SPEC", MODEL_SPEC),
@@ -160,6 +162,81 @@ async def create_spec(request: Request) -> SpecResponse:
     return SpecResponse(
         spec=spec,
         paper_key=paper_key,
+        cached=False,
+        model=meta["model"],
+        purpose=meta["purpose"],
+        ms=meta["ms"],
+        gemini=GeminiCallMeta(
+            model=meta["model"],
+            purpose=meta["purpose"],
+            ms=meta["ms"],
+            fallback_from=meta.get("fallback_from"),
+        ),
+        trace=TraceInfo(
+            stage=meta["stage"],
+            model=meta["model"],
+            fell_back=meta["fell_back"],
+            ms=meta["ms"],
+            fallback_from=meta.get("fallback_from"),
+        ),
+    )
+
+
+@app.post("/api/code", response_model=CodeResponse)
+async def create_code(req: CodeRequest) -> CodeResponse:
+    """Generate self-contained Canvas 2D simulation code from a PaperSpec."""
+    if req.spec.gate and req.spec.gate.simulatable is False:
+        raise HTTPException(
+            status_code=400,
+            detail="Spec was marked not simulatable at toy scale by Gate 3.",
+        )
+
+    spec_digest = hashlib.sha256(req.spec.model_dump_json().encode("utf-8")).hexdigest()[:16]
+    if not req.bypass_cache and spec_digest in CODE_CACHE:
+        cached = CODE_CACHE[spec_digest]
+        logger.info("Serving CODE_CACHE hit for %s", spec_digest)
+        return CodeResponse(
+            code=cached["code"],
+            cached=True,
+            model=cached["model"],
+            purpose=f"{cached['purpose']} (memory cache)",
+            ms=0,
+            gemini=GeminiCallMeta(
+                model=cached["model"],
+                purpose=f"{cached['purpose']} (memory cache)",
+                ms=0,
+                fallback_from=cached.get("fallback_from"),
+            ),
+            trace=TraceInfo(
+                stage=cached.get("stage", "write_code"),
+                model=cached["model"],
+                fell_back=bool(cached.get("fell_back", False)),
+                ms=0,
+                fallback_from=cached.get("fallback_from"),
+            ),
+        )
+
+    logger.info("Generating simulation code for %r (key=%s)", req.spec.title, spec_digest)
+    try:
+        code, meta = await run_in_threadpool(generate_sim_code, req.spec)
+    except Exception as exc:
+        logger.exception("Gemini code generation failed")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Gemini code generation failed: {exc}",
+        ) from exc
+
+    CODE_CACHE[spec_digest] = {
+        "code": code,
+        "stage": meta["stage"],
+        "model": meta["model"],
+        "fell_back": meta["fell_back"],
+        "purpose": meta["purpose"],
+        "fallback_from": meta.get("fallback_from"),
+    }
+
+    return CodeResponse(
+        code=code,
         cached=False,
         model=meta["model"],
         purpose=meta["purpose"],

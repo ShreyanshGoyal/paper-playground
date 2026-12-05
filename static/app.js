@@ -1,4 +1,4 @@
-/* Paper-to-Playground frontend controller (M1 + Live Pipeline Diagram nodes 1-3). */
+/* Paper-to-Playground frontend controller (M2: /api/spec -> /api/code -> Sandboxed Iframe + Live Chart). */
 
 (function () {
   "use strict";
@@ -11,7 +11,6 @@
   const runBtn = document.getElementById("run-btn");
   const statusBanner = document.getElementById("status-banner");
   const exampleButtons = document.querySelectorAll(".example-btn");
-  const metricsCanvas = document.getElementById("metrics-chart");
 
   const paperTitleEl = document.getElementById("paper-title");
   const mechanismEl = document.getElementById("one-line-mechanism");
@@ -19,12 +18,24 @@
   const rulesListEl = document.getElementById("rules-list");
   const claimsListEl = document.getElementById("claims-list");
   const slidersListEl = document.getElementById("sliders-list");
+  const canvasStageEl = document.getElementById("canvas-stage");
+  const seedIndicatorEl = document.getElementById("seed-indicator");
+
+  const playBtn = document.getElementById("play-btn");
+  const pauseBtn = document.getElementById("pause-btn");
+  const resetBtn = document.getElementById("reset-btn");
+  const speedSelect = document.getElementById("speed-select");
+  const newSeedBtn = document.getElementById("new-seed-btn");
 
   const state = {
     spec: null,
+    code: null,
     params: {},
+    seed: 42,
+    playing: false,
     droppedFile: null,
     busy: false,
+    sliderRefs: {},
   };
 
   function showBanner(message, isError = false) {
@@ -39,9 +50,7 @@
   }
 
   function clearEl(el) {
-    while (el.firstChild) {
-      el.removeChild(el.firstChild);
-    }
+    while (el.firstChild) el.removeChild(el.firstChild);
   }
 
   function elWithText(tag, className, text) {
@@ -62,6 +71,33 @@
     return check.op;
   }
 
+  function setControlsEnabled(enabled) {
+    playBtn.disabled = !enabled;
+    pauseBtn.disabled = !enabled;
+    resetBtn.disabled = !enabled;
+    speedSelect.disabled = !enabled;
+    newSeedBtn.disabled = !enabled;
+  }
+
+  function setPlayingUI(isPlaying) {
+    state.playing = isPlaying;
+    playBtn.classList.toggle("is-active", isPlaying);
+    pauseBtn.classList.toggle("is-active", !isPlaying && !pauseBtn.disabled);
+  }
+
+  function updateSeedLabel(seed) {
+    state.seed = seed;
+    seedIndicatorEl.textContent = `Seed: ${seed}`;
+  }
+
+  function resetStagePlaceholder(titleText, bodyText) {
+    clearEl(canvasStageEl);
+    const wrap = elWithText("div", "stage-placeholder");
+    wrap.appendChild(elWithText("div", "placeholder-title", titleText));
+    wrap.appendChild(elWithText("p", "", bodyText));
+    canvasStageEl.appendChild(wrap);
+  }
+
   function resetSpecPanels(titleText, bodyText) {
     paperTitleEl.textContent = titleText;
     paperTitleEl.classList.remove("muted");
@@ -79,18 +115,19 @@
     clearEl(slidersListEl);
     slidersListEl.classList.add("empty-state");
     slidersListEl.textContent = "No interactive parameters.";
+    state.sliderRefs = {};
   }
 
   function renderSpec(spec) {
     state.spec = spec;
     state.params = {};
+    state.sliderRefs = {};
 
     paperTitleEl.textContent = spec.title || "Untitled Paper";
     paperTitleEl.classList.remove("muted");
     mechanismEl.textContent = spec.one_line_mechanism || "";
     mechanismEl.classList.remove("muted");
 
-    // Parameters + paper_ref
     clearEl(paramsListEl);
     paramsListEl.classList.remove("empty-state");
     (spec.parameters || []).forEach((p) => {
@@ -100,13 +137,10 @@
       top.appendChild(elWithText("span", "item-title", `${p.symbol} (${p.name}) = ${p.default}`));
       top.appendChild(elWithText("span", "paper-ref", p.paper_ref || "p.1"));
       card.appendChild(top);
-      card.appendChild(
-        elWithText("div", "item-meta", `${p.meaning} · range [${p.min}, ${p.max}]`)
-      );
+      card.appendChild(elWithText("div", "item-meta", `${p.meaning} · range [${p.min}, ${p.max}]`));
       paramsListEl.appendChild(card);
     });
 
-    // Update rules
     clearEl(rulesListEl);
     rulesListEl.classList.remove("empty-state");
     (spec.update_rules || []).forEach((r) => {
@@ -121,7 +155,6 @@
       rulesListEl.appendChild(card);
     });
 
-    // Claims preview (M3 will run headless verification + repair)
     clearEl(claimsListEl);
     claimsListEl.classList.remove("empty-state");
     (spec.claims || []).forEach((c) => {
@@ -148,7 +181,6 @@
       claimsListEl.appendChild(card);
     });
 
-    // Auto-generated parameter sliders
     clearEl(slidersListEl);
     slidersListEl.classList.remove("empty-state");
     (spec.parameters || []).forEach((p) => {
@@ -172,6 +204,10 @@
         const val = Number(input.value);
         state.params[p.name] = val;
         valBadge.textContent = String(val);
+        window.MetricsChart.clear();
+        if (state.code) {
+          window.SandboxHost.setParams(state.params);
+        }
       });
       row.appendChild(input);
 
@@ -182,32 +218,82 @@
       row.appendChild(bounds);
 
       slidersListEl.appendChild(row);
+      state.sliderRefs[p.name] = { input, valBadge };
     });
+
+    window.MetricsChart.setMetricsList(spec.metrics || []);
   }
 
-  function drawEmptyChart() {
-    if (!metricsCanvas) return;
-    const ctx = metricsCanvas.getContext("2d");
-    if (!ctx) return;
-    const w = metricsCanvas.width;
-    const h = metricsCanvas.height;
-    ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "#070b12";
-    ctx.fillRect(0, 0, w, h);
+  function loadIntoSandbox(code, spec) {
+    const pipe = window.PipelineDiagram;
+    pipe.setNode("sandbox", {
+      state: "running",
+      caption: "loading & checking budget...",
+      input: { seed: state.seed, params: state.params, code_lines: code.split("\n").length },
+      output: null,
+    });
 
-    ctx.strokeStyle = "#1e293b";
-    ctx.lineWidth = 1;
-    for (let y = 30; y < h; y += 40) {
-      ctx.beginPath();
-      ctx.moveTo(12, y);
-      ctx.lineTo(w - 12, y);
-      ctx.stroke();
-    }
+    window.MetricsChart.clear();
+    updateSeedLabel(42);
 
-    ctx.fillStyle = "#64748b";
-    ctx.font = "13px -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("Live metrics chart ready (M2)", w / 2, h / 2 + 4);
+    return new Promise((resolve) => {
+      let settled = false;
+      window.SandboxHost.mountAndLoad(
+        canvasStageEl,
+        { code, params: state.params, seed: 42 },
+        {
+          onReady: (budget) => {
+            if (settled) return;
+            settled = true;
+            if (budget && budget.ok) {
+              pipe.setNode("sandbox", {
+                state: "done",
+                caption: `ok · ${budget.avgStepMs.toFixed(2)} ms/step · ${budget.stateNumbers} nums`,
+                output: budget,
+              });
+              setControlsEnabled(true);
+              window.SandboxHost.setSpeed(Number(speedSelect.value || 1));
+              window.SandboxHost.play();
+              setPlayingUI(true);
+              showBanner(
+                `Simulation live for "${spec.title}" (${budget.avgStepMs.toFixed(2)} ms/step, ${budget.stateNumbers} state nums).`
+              );
+              resolve({ ok: true, budget });
+            } else {
+              const reason = budget?.tooSlow
+                ? `too slow (${budget.avgStepMs.toFixed(2)} ms/step >= 2 ms)`
+                : `state ${budget?.stateNumbers} > 10k nums`;
+              pipe.setNode("sandbox", {
+                state: "failed",
+                caption: `budget fail: ${reason}`,
+                output: budget,
+              });
+              setControlsEnabled(false);
+              setPlayingUI(false);
+              showBanner(`Compute budget exceeded: ${reason}. Repair loop arrives in M3.`, true);
+              resolve({ ok: false, budget });
+            }
+          },
+          onMetrics: (msg) => {
+            window.MetricsChart.push(msg.step, msg.values);
+          },
+          onError: (err) => {
+            const msg = err?.message || "Sandbox runtime error";
+            pipe.setNode("sandbox", {
+              state: "failed",
+              caption: `${err?.code === "too_slow" ? "too slow" : "error"}: ${msg.slice(0, 34)}`,
+              output: err,
+            });
+            setPlayingUI(false);
+            showBanner(`Simulation sandbox error: ${msg}`, true);
+            if (!settled) {
+              settled = true;
+              resolve({ ok: false, error: err });
+            }
+          },
+        }
+      );
+    });
   }
 
   async function checkHealth() {
@@ -227,7 +313,7 @@
     }
   }
 
-  async function runSpecExtraction(overrideArxivUrl = null) {
+  async function runPipeline(overrideArxivUrl = null) {
     if (state.busy) return;
     const url = (overrideArxivUrl !== null ? overrideArxivUrl : arxivInput.value).trim();
     const file = overrideArxivUrl !== null ? null : (state.droppedFile || (pdfInput.files && pdfInput.files[0]));
@@ -241,7 +327,10 @@
     const inputSource = file ? { pdf_filename: file.name, size_bytes: file.size } : { arxiv_url: url };
 
     state.busy = true;
+    state.code = null;
     runBtn.disabled = true;
+    setControlsEnabled(false);
+    setPlayingUI(false);
     hideBanner();
 
     pipe.reset();
@@ -267,24 +356,25 @@
     }, 550);
 
     try {
-      let resp;
+      // Step 1 & 2: /api/spec
+      let specResp;
       if (file) {
         const form = new FormData();
         form.append("file", file);
-        resp = await fetch("/api/spec", { method: "POST", body: form });
+        specResp = await fetch("/api/spec", { method: "POST", body: form });
       } else {
-        resp = await fetch("/api/spec", {
+        specResp = await fetch("/api/spec", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ arxiv_url: url }),
         });
       }
 
-      const payload = await resp.json().catch(() => ({}));
+      const specPayload = await specResp.json().catch(() => ({}));
       window.clearTimeout(transitionTimer);
 
-      if (!resp.ok) {
-        const detail = payload.detail || `HTTP ${resp.status}`;
+      if (!specResp.ok) {
+        const detail = specPayload.detail || `HTTP ${specResp.status}`;
         pipe.setNode("paper_in", {
           state: "done",
           caption: file ? file.name : url.replace(/^https?:\/\/arxiv\.org\/(abs|pdf)\//i, "arXiv:"),
@@ -298,34 +388,31 @@
         throw new Error(detail);
       }
 
-      const spec = payload.spec;
-      const trace = payload.trace || {
+      const spec = specPayload.spec;
+      const specTrace = specPayload.trace || {
         stage: "extract_spec",
-        model: payload.model,
+        model: specPayload.model,
         fell_back: false,
-        ms: payload.ms,
+        ms: specPayload.ms,
       };
-      const modelShort = pipe.shortModelName(trace.model);
-      const fbSuffix = trace.fell_back ? " (fallback)" : "";
-      const dur = payload.cached ? "cached" : pipe.formatDuration(trace.ms);
-      const paramCount = (spec.parameters || []).length;
-      const claimCount = (spec.claims || []).length;
+      const specDur = specPayload.cached ? "cached" : pipe.formatDuration(specTrace.ms);
+      const specCaption = `${pipe.shortModelName(specTrace.model)}${specTrace.fell_back ? " (fallback)" : ""} · ${specDur} · ${(spec.parameters || []).length}p, ${(spec.claims || []).length}c`;
 
       pipe.setNode("paper_in", {
         state: "done",
-        caption: payload.paper_key || (file ? file.name : "arXiv PDF"),
+        caption: specPayload.paper_key || (file ? file.name : "arXiv PDF"),
         input: inputSource,
-        output: { paper_key: payload.paper_key, cached: Boolean(payload.cached) },
+        output: { paper_key: specPayload.paper_key, cached: Boolean(specPayload.cached) },
       });
-
       pipe.setNode("extract_spec", {
         state: "done",
-        caption: `${modelShort}${fbSuffix} · ${dur} · ${paramCount}p, ${claimCount}c`,
+        caption: specCaption,
         input: inputSource,
         output: spec,
-        meta: trace,
+        meta: specTrace,
       });
 
+      // Step 3: Gate check
       const gate = spec.gate || { simulatable: true, toy_plan: "", reason: "", closest_toy_mechanism: "" };
       if (gate.simulatable === false) {
         pipe.setNode("gate", {
@@ -347,37 +434,115 @@
           spec.title || "Paper not simulatable at toy scale",
           `${gate.reason} Closest toy mechanism: ${gate.closest_toy_mechanism || "N/A"}`
         );
-        showBanner(
-          `Gate stopped: ${gate.reason} Closest toy mechanism: ${gate.closest_toy_mechanism}`,
-          true
-        );
-      } else {
-        pipe.setNode("gate", {
-          state: "done",
-          caption: `toy plan: ${gate.toy_plan || "2D toy model"}`,
-          input: { title: spec.title, one_line_mechanism: spec.one_line_mechanism },
-          output: gate,
-        });
-        pipe.setNode("not_simulatable", {
-          state: "skipped",
-          caption: "skipped (simulatable)",
-          input: gate,
-          output: null,
-        });
-        renderSpec(spec);
-        showBanner(
-          `Spec & gate passed for "${spec.title}" (${claimCount} claims). Nodes 4–8 light up in M2–M3.`
-        );
+        resetStagePlaceholder("Stopped at Toy-Scale Gate", gate.reason || "Paper requires large-scale compute or lacks a toy dynamical model.");
+        showBanner(`Gate stopped: ${gate.reason} Closest toy mechanism: ${gate.closest_toy_mechanism}`, true);
+        return;
       }
+
+      pipe.setNode("gate", {
+        state: "done",
+        caption: `toy plan: ${gate.toy_plan || "2D toy model"}`,
+        input: { title: spec.title, one_line_mechanism: spec.one_line_mechanism },
+        output: gate,
+      });
+      pipe.setNode("not_simulatable", {
+        state: "skipped",
+        caption: "skipped (simulatable)",
+        input: gate,
+        output: null,
+      });
+
+      renderSpec(spec);
+
+      // Step 4: /api/code
+      pipe.setNode("write_code", {
+        state: "running",
+        caption: "generating Canvas 2D JS...",
+        input: spec,
+        output: null,
+      });
+
+      const codeResp = await fetch("/api/code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ spec }),
+      });
+      const codePayload = await codeResp.json().catch(() => ({}));
+
+      if (!codeResp.ok) {
+        const detail = codePayload.detail || `HTTP ${codeResp.status}`;
+        pipe.setNode("write_code", {
+          state: "failed",
+          caption: detail.slice(0, 48),
+          input: spec,
+          output: { error: detail },
+        });
+        throw new Error(detail);
+      }
+
+      const code = codePayload.code;
+      state.code = code;
+      const codeTrace = codePayload.trace || {
+        stage: "write_code",
+        model: codePayload.model,
+        fell_back: false,
+        ms: codePayload.ms,
+      };
+      const codeDur = codePayload.cached ? "cached" : pipe.formatDuration(codeTrace.ms);
+      const lineCount = code.split("\n").length;
+
+      pipe.setNode("write_code", {
+        state: "done",
+        caption: `${pipe.shortModelName(codeTrace.model)}${codeTrace.fell_back ? " (fallback)" : ""} · ${codeDur} · ${lineCount} lines`,
+        input: spec,
+        output: code,
+        meta: codeTrace,
+      });
+
+      // Step 5: Load into Sandboxed Iframe + Budget Check
+      await loadIntoSandbox(code, spec);
     } catch (err) {
       window.clearTimeout(transitionTimer);
-      showBanner(`Spec extraction failed: ${err.message}`, true);
+      showBanner(`Pipeline failed: ${err.message}`, true);
     } finally {
       state.busy = false;
       runBtn.disabled = false;
     }
   }
 
+  // Transport controls
+  playBtn.addEventListener("click", () => {
+    if (!state.code) return;
+    window.SandboxHost.play();
+    setPlayingUI(true);
+  });
+
+  pauseBtn.addEventListener("click", () => {
+    if (!state.code) return;
+    window.SandboxHost.pause();
+    setPlayingUI(false);
+  });
+
+  resetBtn.addEventListener("click", () => {
+    if (!state.code) return;
+    updateSeedLabel(42);
+    window.MetricsChart.clear();
+    window.SandboxHost.reset(state.params, 42);
+  });
+
+  speedSelect.addEventListener("change", () => {
+    window.SandboxHost.setSpeed(Number(speedSelect.value || 1));
+  });
+
+  newSeedBtn.addEventListener("click", () => {
+    if (!state.code) return;
+    const nextSeed = Math.floor(Math.random() * 90000) + 100;
+    updateSeedLabel(nextSeed);
+    window.MetricsChart.clear();
+    window.SandboxHost.reset(state.params, nextSeed);
+  });
+
+  // File & URL inputs
   pdfInput.addEventListener("change", () => {
     const file = pdfInput.files && pdfInput.files[0];
     state.droppedFile = null;
@@ -406,14 +571,12 @@
     });
   }
 
-  runBtn.addEventListener("click", () => {
-    runSpecExtraction();
-  });
+  runBtn.addEventListener("click", () => runPipeline());
 
   arxivInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      runSpecExtraction();
+      runPipeline();
     }
   });
 
@@ -424,13 +587,14 @@
       state.droppedFile = null;
       pdfInput.value = "";
       pdfLabel.textContent = "Drop or choose PDF";
-      runSpecExtraction(arxivUrl);
+      runPipeline(arxivUrl);
     });
   });
 
   document.addEventListener("DOMContentLoaded", () => {
     window.PipelineDiagram.init();
-    drawEmptyChart();
+    window.MetricsChart.init();
+    setControlsEnabled(false);
     checkHealth();
   });
 })();

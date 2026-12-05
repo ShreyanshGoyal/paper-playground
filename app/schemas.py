@@ -118,6 +118,30 @@ class SpecResponse(BaseModel):
     trace: TraceInfo
 
 
+class CodeRequest(BaseModel):
+    spec: PaperSpec
+    bypass_cache: bool = False
+
+
+class RawCodeOutput(BaseModel):
+    code: str = Field(
+        description=(
+            "Self-contained plain JavaScript defining createSim(params, rand) and "
+            "render(ctx, width, height, state). No markdown fences, no imports."
+        )
+    )
+
+
+class CodeResponse(BaseModel):
+    code: str
+    cached: bool = False
+    model: str
+    purpose: str
+    ms: int
+    gemini: GeminiCallMeta
+    trace: TraceInfo
+
+
 # ---------------------------------------------------------------------------
 # Flattened Gemini extraction schema (avoids Dict / Union branching in JSON Schema)
 # ---------------------------------------------------------------------------
@@ -267,7 +291,7 @@ class RawPaperSpec(BaseModel):
                 or default_metric
             )
 
-            steps = max(20, min(3000, int(c.test.steps)))
+            steps = max(20, min(2000, int(c.test.steps)))
             op = c.test.check.op
             check_val: Optional[Union[float, List[float]]] = None
             if op in ("gt", "lt"):
