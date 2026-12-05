@@ -78,6 +78,7 @@ def _should_fallback(exc: Exception) -> bool:
 
 def create_interaction_text(
     *,
+    stage: str = "extract_spec",
     primary_model: str,
     fallback_model: str,
     purpose: str,
@@ -136,7 +137,9 @@ def create_interaction_text(
         purpose,
     )
     return text, {
+        "stage": stage,
         "model": used_model,
+        "fell_back": bool(fallback_from),
         "purpose": purpose,
         "ms": ms,
         "fallback_from": fallback_from,
@@ -150,6 +153,7 @@ def extract_spec_from_pdf(pdf_bytes: bytes) -> tuple[PaperSpec, dict]:
     b64_pdf = base64.b64encode(pdf_bytes).decode("utf-8")
 
     raw_text, meta = create_interaction_text(
+        stage="extract_spec",
         primary_model=primary,
         fallback_model=fallback,
         purpose="Extract simulation spec & claims from paper",

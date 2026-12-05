@@ -7,6 +7,21 @@ Drop in a research paper (arXiv link or PDF). Gemini reads it, extracts the core
 ## Who It's For
 Students, ML engineers, and researchers who want to *play with* a paper's mechanism and parameters instead of only reading equations—while seeing automated verification that the simulation actually reproduces the paper's claims.
 
+## How it works
+
+```mermaid
+flowchart LR
+    N1["1 Paper in"] --> N2["2 Gemini: extract spec"]
+    N2 --> N3{"3 Gate: simulatable at toy scale?"}
+    N3 -->|no| N3B["Explain why + closest toy mechanism (stop)"]
+    N3 -->|yes| N4["4 Gemini: write sim code"]
+    N4 --> N5["5 Sandbox: load + budget check"]
+    N5 --> N6["6 Verify claims, seed 42"]
+    N6 -->|all pass| N8["8 Playground ready"]
+    N6 -->|fail / error / too slow| N7["7 Gemini: repair"]
+    N7 -->|"max 2 rounds"| N5
+```
+
 ## Architecture
 
 ```mermaid

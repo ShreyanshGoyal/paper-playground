@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.gemini_client import extract_spec_from_pdf
 from app.paper import fetch_arxiv_pdf, validate_uploaded_pdf
-from app.schemas import GeminiCallMeta, SpecResponse
+from app.schemas import GeminiCallMeta, SpecResponse, TraceInfo
 
 load_dotenv()
 logging.basicConfig(
@@ -129,6 +129,13 @@ async def create_spec(request: Request) -> SpecResponse:
                 ms=0,
                 fallback_from=cached_entry.get("fallback_from"),
             ),
+            trace=TraceInfo(
+                stage=cached_entry.get("stage", "extract_spec"),
+                model=cached_entry["model"],
+                fell_back=bool(cached_entry.get("fell_back", False)),
+                ms=0,
+                fallback_from=cached_entry.get("fallback_from"),
+            ),
         )
 
     logger.info("Extracting spec for %s (%s, %d bytes)", paper_key, source_label, len(pdf_bytes))
@@ -143,7 +150,9 @@ async def create_spec(request: Request) -> SpecResponse:
 
     SPEC_CACHE[paper_key] = {
         "spec": spec,
+        "stage": meta["stage"],
         "model": meta["model"],
+        "fell_back": meta["fell_back"],
         "purpose": meta["purpose"],
         "fallback_from": meta.get("fallback_from"),
     }
@@ -158,6 +167,13 @@ async def create_spec(request: Request) -> SpecResponse:
         gemini=GeminiCallMeta(
             model=meta["model"],
             purpose=meta["purpose"],
+            ms=meta["ms"],
+            fallback_from=meta.get("fallback_from"),
+        ),
+        trace=TraceInfo(
+            stage=meta["stage"],
+            model=meta["model"],
+            fell_back=meta["fell_back"],
             ms=meta["ms"],
             fallback_from=meta.get("fallback_from"),
         ),

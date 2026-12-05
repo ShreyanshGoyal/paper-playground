@@ -11,7 +11,7 @@
     <div class="brand-block">
       <div class="brand-row">
         <h1>Paper-to-Playground</h1>
-        <span class="tag">M1 · Spec Extraction</span>
+        <span class="tag">M1 · Live Pipeline</span>
       </div>
       <p class="pitch">
         Don't read the paper. Play with it, and see the app prove the simulation matches the paper.
@@ -51,14 +51,103 @@
     <div id="status-banner" class="status-banner hidden" role="status"></div>
   </section>
 
-  <nav class="progress-bar card" id="progress-bar" aria-label="Pipeline progress">
-    <div class="step" data-step="reading">Reading paper</div>
-    <div class="step" data-step="extracting">Extracting mechanism</div>
-    <div class="step" data-step="writing">Writing simulation</div>
-    <div class="step" data-step="checking">Checking claims</div>
-    <div class="step" data-step="repairing">Repairing</div>
-    <div class="step" data-step="ready">Ready</div>
-  </nav>
+  <section class="pipeline-card card" id="pipeline-section" aria-label="Live execution pipeline">
+    <div class="pipeline-header">
+      <div class="pipeline-title-row">
+        <h2>Live Pipeline</h2>
+        <span class="pipeline-hint">Click any node to inspect input &amp; output</span>
+      </div>
+      <div class="pipeline-legend">
+        <span class="legend-item"><i class="dot dot-idle"></i>Idle</span>
+        <span class="legend-item"><i class="dot dot-running"></i>Running</span>
+        <span class="legend-item"><i class="dot dot-done"></i>Done</span>
+        <span class="legend-item"><i class="dot dot-failed"></i>Failed</span>
+        <span class="legend-item"><i class="dot dot-skipped"></i>Skipped</span>
+      </div>
+    </div>
+
+    <div class="pipeline-scroll">
+      <div class="pipeline-canvas" id="pipeline-canvas">
+        <svg id="pipeline-svg" class="pipeline-svg" aria-hidden="true"></svg>
+        <div class="pipeline-grid" id="pipeline-grid">
+          <button type="button" class="pipe-node state-idle" data-node="paper_in" style="grid-column: 1; grid-row: 1;">
+            <div class="node-head">
+              <span class="node-title">1. Paper in</span>
+              <span class="node-status-icon" aria-hidden="true">○</span>
+            </div>
+            <div class="node-caption">arXiv URL or PDF</div>
+          </button>
+
+          <button type="button" class="pipe-node state-idle" data-node="extract_spec" style="grid-column: 2; grid-row: 1;">
+            <div class="node-head">
+              <span class="node-title">2. Extract spec</span>
+              <span class="gemini-badge">✦ Gemini</span>
+              <span class="node-status-icon" aria-hidden="true">○</span>
+            </div>
+            <div class="node-caption">awaiting paper</div>
+          </button>
+
+          <button type="button" class="pipe-node state-idle" data-node="gate" style="grid-column: 3; grid-row: 1;">
+            <div class="node-head">
+              <span class="node-title">3. Toy-scale gate?</span>
+              <span class="node-status-icon" aria-hidden="true">○</span>
+            </div>
+            <div class="node-caption">simulatable check</div>
+          </button>
+
+          <button type="button" class="pipe-node state-idle" data-node="write_code" style="grid-column: 4; grid-row: 1;">
+            <div class="node-head">
+              <span class="node-title">4. Write sim code</span>
+              <span class="gemini-badge">✦ Gemini</span>
+              <span class="node-status-icon" aria-hidden="true">○</span>
+            </div>
+            <div class="node-caption">pending (M2)</div>
+          </button>
+
+          <button type="button" class="pipe-node state-idle" data-node="sandbox" style="grid-column: 5; grid-row: 1;">
+            <div class="node-head">
+              <span class="node-title">5. Sandbox + budget</span>
+              <span class="node-status-icon" aria-hidden="true">○</span>
+            </div>
+            <div class="node-caption">pending (M2)</div>
+          </button>
+
+          <button type="button" class="pipe-node state-idle" data-node="verify" style="grid-column: 6; grid-row: 1;">
+            <div class="node-head">
+              <span class="node-title">6. Verify (seed 42)</span>
+              <span class="node-status-icon" aria-hidden="true">○</span>
+            </div>
+            <div class="node-caption">pending (M3)</div>
+          </button>
+
+          <button type="button" class="pipe-node state-idle" data-node="ready" style="grid-column: 7; grid-row: 1;">
+            <div class="node-head">
+              <span class="node-title">8. Playground ready</span>
+              <span class="node-status-icon" aria-hidden="true">○</span>
+            </div>
+            <div class="node-caption">awaiting verify</div>
+          </button>
+
+          <button type="button" class="pipe-node state-idle" data-node="not_simulatable" style="grid-column: 3; grid-row: 2;">
+            <div class="node-head">
+              <span class="node-title">Stop: not toy-scale</span>
+              <span class="node-status-icon" aria-hidden="true">○</span>
+            </div>
+            <div class="node-caption">closest toy mechanism</div>
+          </button>
+
+          <button type="button" class="pipe-node state-idle" data-node="repair" style="grid-column: 6; grid-row: 2;">
+            <div class="node-head">
+              <span class="node-title">7. Repair sim</span>
+              <span class="gemini-badge">✦ Gemini</span>
+              <span class="node-status-icon" aria-hidden="true">○</span>
+            </div>
+            <div class="node-caption">repair 0/2 · standby</div>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <main class="workspace-grid">
     <!-- Left Column: Paper Spec, Claims, Repair Log -->
@@ -164,18 +253,32 @@
         </div>
         <div id="chart-legend" class="chart-legend muted">Waiting for simulation metrics...</div>
       </div>
-
-      <div class="card panel" id="gemini-log-panel">
-        <div class="panel-header">
-          <h2>What Gemini did</h2>
-        </div>
-        <div id="gemini-log-list" class="empty-state">
-          Model calls, purpose, and latency will be logged here.
-        </div>
-      </div>
     </section>
   </main>
 
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="trace-drawer" class="trace-drawer hidden" aria-hidden="true" aria-label="Pipeline stage details">
+    <div class="drawer-header">
+      <div class="drawer-title-group">
+        <h2 id="drawer-node-title">Node</h2>
+        <span id="drawer-gemini-badge" class="gemini-badge hidden">✦ Gemini</span>
+        <span id="drawer-state-pill" class="badge-muted">idle</span>
+      </div>
+      <button id="drawer-close-btn" class="btn btn-secondary btn-sm" type="button">Close</button>
+    </div>
+    <div id="drawer-caption" class="drawer-caption"></div>
+    <div id="drawer-meta" class="drawer-meta hidden"></div>
+    <div class="drawer-section">
+      <h3>Input</h3>
+      <pre id="drawer-input" class="drawer-pre">(none)</pre>
+    </div>
+    <div class="drawer-section">
+      <h3>Output</h3>
+      <pre id="drawer-output" class="drawer-pre">(none)</pre>
+    </div>
+  </aside>
+
+  <script src="/static/pipeline.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

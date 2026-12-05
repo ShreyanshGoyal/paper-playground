@@ -56,14 +56,48 @@ class ClaimSpec(BaseModel):
     test: ClaimTest
 
 
+class SimulatabilityGate(BaseModel):
+    simulatable: bool = Field(
+        default=True,
+        description=(
+            "True if the paper's core mechanism can be faithfully simulated as a small 2D interactive "
+            "Canvas toy model; False for pure surveys, opinion/policy papers, or non-mechanistic works."
+        ),
+    )
+    toy_plan: str = Field(
+        default="",
+        description="Short 3-7 word label of the toy simulation (e.g. '2D anisotropic loss surface'); empty if not simulatable.",
+    )
+    reason: str = Field(
+        default="",
+        description="Concise 1-2 sentence explanation of why it is or is not simulatable at toy scale.",
+    )
+    closest_toy_mechanism: str = Field(
+        default="",
+        description=(
+            "If not simulatable, suggest the closest concrete toy mechanism a student could explore instead; "
+            "if simulatable, restate the core toy simplification concisely."
+        ),
+    )
+
+
 class PaperSpec(BaseModel):
     title: str
     one_line_mechanism: str
+    gate: SimulatabilityGate = Field(default_factory=SimulatabilityGate)
     state_variables: List[StateVariable]
     parameters: List[ParameterSpec]
     update_rules: List[UpdateRule]
     metrics: List[MetricSpec]
     claims: List[ClaimSpec]
+
+
+class TraceInfo(BaseModel):
+    stage: str
+    model: str
+    fell_back: bool = False
+    ms: int
+    fallback_from: Optional[str] = None
 
 
 class GeminiCallMeta(BaseModel):
@@ -81,6 +115,7 @@ class SpecResponse(BaseModel):
     purpose: str
     ms: int
     gemini: GeminiCallMeta
+    trace: TraceInfo
 
 
 # ---------------------------------------------------------------------------
@@ -141,20 +176,23 @@ class RawPaperSpec(BaseModel):
     one_line_mechanism: str = Field(
         description="One-sentence summary of the core mechanism AND what was simplified into a faithful toy model."
     )
+    gate: SimulatabilityGate = Field(
+        description="Simulatability gate assessment: whether the core mechanism works as a faithful 2D toy simulation."
+    )
     state_variables: List[StateVariable] = Field(
-        description="2 to 6 key state variables tracked by the simulation."
+        description="2 to 6 key state variables tracked by the simulation (empty if gate.simulatable is false)."
     )
     parameters: List[ParameterSpec] = Field(
-        description="3 to 6 interactive slider parameters."
+        description="3 to 6 interactive slider parameters (empty if gate.simulatable is false)."
     )
     update_rules: List[UpdateRule] = Field(
-        description="2 to 5 core mathematical update rules."
+        description="2 to 5 core mathematical update rules (empty if gate.simulatable is false)."
     )
     metrics: List[MetricSpec] = Field(
-        description="2 to 3 scalar numeric metrics tracked each step."
+        description="2 to 3 scalar numeric metrics tracked each step (empty if gate.simulatable is false)."
     )
     claims: List[RawClaimSpec] = Field(
-        description="2 to 4 concrete, deterministic claims testable by the toy simulation."
+        description="2 to 4 concrete, deterministic claims testable by the toy simulation (empty if gate.simulatable is false)."
     )
 
     def to_canonical(self) -> PaperSpec:
@@ -282,9 +320,17 @@ class RawPaperSpec(BaseModel):
             for r in self.update_rules
         ]
 
+        norm_gate = SimulatabilityGate(
+            simulatable=bool(self.gate.simulatable),
+            toy_plan=self.gate.toy_plan.strip(),
+            reason=self.gate.reason.strip(),
+            closest_toy_mechanism=self.gate.closest_toy_mechanism.strip(),
+        )
+
         return PaperSpec(
             title=self.title.strip(),
             one_line_mechanism=self.one_line_mechanism.strip(),
+            gate=norm_gate,
             state_variables=norm_state,
             parameters=norm_params,
             update_rules=norm_rules,

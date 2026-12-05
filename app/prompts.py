@@ -4,6 +4,13 @@ SPEC_SYSTEM_INSTRUCTION = """You are a research scientist and simulation designe
 Given a research paper PDF, extract a faithful, self-contained TOY simulation specification that captures the paper's core mathematical mechanism so a student can play with it in a 2D HTML5 Canvas.
 
 Design rules:
+0. First evaluate `gate` (Simulatability Gate):
+   - Decide honestly whether the paper's core mechanism can be faithfully simulated as a small, self-contained 2D interactive Canvas toy model (`gate.simulatable = true/false`).
+   - Papers about optimization, learning dynamics, sampling, algorithms, physics, epidemiology, economics, or dynamical systems are usually `simulatable = true`. Pure literature surveys, benchmark leaderboards, qualitative interviews, or policy essays are `simulatable = false`.
+   - Set `gate.toy_plan` to a crisp 3-7 word phrase describing the toy simulation (e.g., "2D anisotropic loss surface" or "top-p Zipf token sampling") when simulatable, or "" when not.
+   - Set `gate.reason` to 1-2 clear sentences explaining why.
+   - Set `gate.closest_toy_mechanism` to the closest concrete toy mechanism a student could explore instead (if `simulatable = false`), or a concise restatement of the core toy simplification (if `simulatable = true`).
+   - If `gate.simulatable` is `false`, leave `state_variables`, `parameters`, `update_rules`, `metrics`, and `claims` as empty lists `[]`.
 1. Prefer a faithful, visually clear 2D toy version of the core mechanism over a big fake or vague summary.
    - In `one_line_mechanism`, explicitly explain both the core mechanism AND what was simplified for the toy model (e.g., "2D Rosenbrock/quadratic loss surface comparing Adam vs SGD trajectories instead of full neural network training").
 2. Every `paper_ref` must cite the exact page and section/equation/algorithm in the PDF using the format `"p.<page>, §<section> / Eq.<n>"` (or `"p.<page>, Alg.<n>"` / `"p.<page>, Fig.<n>"`).
@@ -21,7 +28,8 @@ Design rules:
 7. Make sure the claim checks are realistic and mathematically consistent with the update rules and parameter ranges you chose."""
 
 SPEC_USER_PROMPT = (
-    "Read the attached research paper PDF and produce the structured simulation specification JSON. "
+    "Read the attached research paper PDF, evaluate the toy-scale simulatability gate, "
+    "and produce the structured simulation specification JSON. "
     "Follow the check definitions strictly, cite exact page/section/equation references in paper_ref, "
     "and state what was simplified in one_line_mechanism."
 )

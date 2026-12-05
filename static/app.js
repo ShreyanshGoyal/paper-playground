@@ -1,4 +1,4 @@
-/* Paper-to-Playground frontend controller (M1: /api/spec orchestration & XSS-safe DOM rendering). */
+/* Paper-to-Playground frontend controller (M1 + Live Pipeline Diagram nodes 1-3). */
 
 (function () {
   "use strict";
@@ -19,14 +19,11 @@
   const rulesListEl = document.getElementById("rules-list");
   const claimsListEl = document.getElementById("claims-list");
   const slidersListEl = document.getElementById("sliders-list");
-  const geminiLogListEl = document.getElementById("gemini-log-list");
-  const progressSteps = document.querySelectorAll("#progress-bar .step");
 
   const state = {
     spec: null,
     params: {},
     droppedFile: null,
-    geminiLog: [],
     busy: false,
   };
 
@@ -39,19 +36,6 @@
   function hideBanner() {
     statusBanner.classList.add("hidden");
     statusBanner.classList.remove("error");
-  }
-
-  function setProgress(activeName, doneNames = []) {
-    const doneSet = new Set(doneNames);
-    progressSteps.forEach((el) => {
-      const name = el.getAttribute("data-step");
-      el.classList.remove("active", "done");
-      if (doneSet.has(name)) {
-        el.classList.add("done");
-      } else if (name === activeName) {
-        el.classList.add("active");
-      }
-    });
   }
 
   function clearEl(el) {
@@ -76,6 +60,25 @@
       return `${check.op} ${check.value}`;
     }
     return check.op;
+  }
+
+  function resetSpecPanels(titleText, bodyText) {
+    paperTitleEl.textContent = titleText;
+    paperTitleEl.classList.remove("muted");
+    mechanismEl.textContent = bodyText;
+    mechanismEl.classList.remove("muted");
+    clearEl(paramsListEl);
+    paramsListEl.classList.add("empty-state");
+    paramsListEl.textContent = "Not applicable — stopped at simulatability gate.";
+    clearEl(rulesListEl);
+    rulesListEl.classList.add("empty-state");
+    rulesListEl.textContent = "No simulation rules generated.";
+    clearEl(claimsListEl);
+    claimsListEl.classList.add("empty-state");
+    claimsListEl.textContent = "No claim checks run.";
+    clearEl(slidersListEl);
+    slidersListEl.classList.add("empty-state");
+    slidersListEl.textContent = "No interactive parameters.";
   }
 
   function renderSpec(spec) {
@@ -182,24 +185,6 @@
     });
   }
 
-  function appendGeminiLog(entry) {
-    state.geminiLog.push(entry);
-    clearEl(geminiLogListEl);
-    geminiLogListEl.classList.remove("empty-state");
-    state.geminiLog.forEach((item) => {
-      const box = elWithText("div", "gemini-entry");
-      const top = elWithText("div", "gemini-entry-top");
-      const modelLabel = item.fallback_from
-        ? `${item.model} (fallback from ${item.fallback_from})`
-        : item.model;
-      top.appendChild(elWithText("span", "gemini-model", modelLabel));
-      top.appendChild(elWithText("span", "gemini-ms", `${item.ms} ms`));
-      box.appendChild(top);
-      box.appendChild(elWithText("div", "gemini-purpose", item.purpose));
-      geminiLogListEl.appendChild(box);
-    });
-  }
-
   function drawEmptyChart() {
     if (!metricsCanvas) return;
     const ctx = metricsCanvas.getContext("2d");
@@ -252,15 +237,34 @@
       return;
     }
 
+    const pipe = window.PipelineDiagram;
+    const inputSource = file ? { pdf_filename: file.name, size_bytes: file.size } : { arxiv_url: url };
+
     state.busy = true;
     runBtn.disabled = true;
     hideBanner();
-    setProgress("reading", []);
 
-    // Briefly advance visual indicator to extracting while Gemini processes PDF
-    const extractTimer = window.setTimeout(() => {
-      if (state.busy) setProgress("extracting", ["reading"]);
-    }, 900);
+    pipe.reset();
+    pipe.setNode("paper_in", {
+      state: "running",
+      caption: file ? `reading ${file.name}...` : "fetching arXiv PDF...",
+      input: inputSource,
+      output: null,
+    });
+
+    const transitionTimer = window.setTimeout(() => {
+      if (!state.busy) return;
+      pipe.setNode("paper_in", {
+        state: "done",
+        caption: file ? file.name : url.replace(/^https?:\/\/arxiv\.org\/(abs|pdf)\//i, "arXiv:"),
+        output: { source: file ? file.name : url, status: "sent to Gemini" },
+      });
+      pipe.setNode("extract_spec", {
+        state: "running",
+        caption: "extracting spec & claims...",
+        input: inputSource,
+      });
+    }, 550);
 
     try {
       let resp;
@@ -277,20 +281,96 @@
       }
 
       const payload = await resp.json().catch(() => ({}));
+      window.clearTimeout(transitionTimer);
+
       if (!resp.ok) {
-        throw new Error(payload.detail || `HTTP ${resp.status}`);
+        const detail = payload.detail || `HTTP ${resp.status}`;
+        pipe.setNode("paper_in", {
+          state: "done",
+          caption: file ? file.name : url.replace(/^https?:\/\/arxiv\.org\/(abs|pdf)\//i, "arXiv:"),
+        });
+        pipe.setNode("extract_spec", {
+          state: "failed",
+          caption: detail.slice(0, 48),
+          input: inputSource,
+          output: { error: detail },
+        });
+        throw new Error(detail);
       }
 
-      window.clearTimeout(extractTimer);
-      setProgress("writing", ["reading", "extracting"]);
-      renderSpec(payload.spec);
-      appendGeminiLog(payload.gemini || { model: payload.model, purpose: payload.purpose, ms: payload.ms });
-      showBanner(
-        `Spec extracted for "${payload.spec.title}" (${payload.spec.claims.length} claims ready). Simulation synthesis lands in M2.`
-      );
+      const spec = payload.spec;
+      const trace = payload.trace || {
+        stage: "extract_spec",
+        model: payload.model,
+        fell_back: false,
+        ms: payload.ms,
+      };
+      const modelShort = pipe.shortModelName(trace.model);
+      const fbSuffix = trace.fell_back ? " (fallback)" : "";
+      const dur = payload.cached ? "cached" : pipe.formatDuration(trace.ms);
+      const paramCount = (spec.parameters || []).length;
+      const claimCount = (spec.claims || []).length;
+
+      pipe.setNode("paper_in", {
+        state: "done",
+        caption: payload.paper_key || (file ? file.name : "arXiv PDF"),
+        input: inputSource,
+        output: { paper_key: payload.paper_key, cached: Boolean(payload.cached) },
+      });
+
+      pipe.setNode("extract_spec", {
+        state: "done",
+        caption: `${modelShort}${fbSuffix} · ${dur} · ${paramCount}p, ${claimCount}c`,
+        input: inputSource,
+        output: spec,
+        meta: trace,
+      });
+
+      const gate = spec.gate || { simulatable: true, toy_plan: "", reason: "", closest_toy_mechanism: "" };
+      if (gate.simulatable === false) {
+        pipe.setNode("gate", {
+          state: "failed",
+          caption: "no · not toy-simulatable",
+          input: { title: spec.title, one_line_mechanism: spec.one_line_mechanism },
+          output: gate,
+        });
+        pipe.setNode("not_simulatable", {
+          state: "done",
+          caption: `closest: ${(gate.closest_toy_mechanism || "see details").slice(0, 34)}`,
+          input: { reason: gate.reason },
+          output: gate,
+        });
+        ["write_code", "sandbox", "verify", "repair", "ready"].forEach((id) => {
+          pipe.setNode(id, { state: "skipped", caption: "stopped at gate" });
+        });
+        resetSpecPanels(
+          spec.title || "Paper not simulatable at toy scale",
+          `${gate.reason} Closest toy mechanism: ${gate.closest_toy_mechanism || "N/A"}`
+        );
+        showBanner(
+          `Gate stopped: ${gate.reason} Closest toy mechanism: ${gate.closest_toy_mechanism}`,
+          true
+        );
+      } else {
+        pipe.setNode("gate", {
+          state: "done",
+          caption: `toy plan: ${gate.toy_plan || "2D toy model"}`,
+          input: { title: spec.title, one_line_mechanism: spec.one_line_mechanism },
+          output: gate,
+        });
+        pipe.setNode("not_simulatable", {
+          state: "skipped",
+          caption: "skipped (simulatable)",
+          input: gate,
+          output: null,
+        });
+        renderSpec(spec);
+        showBanner(
+          `Spec & gate passed for "${spec.title}" (${claimCount} claims). Nodes 4–8 light up in M2–M3.`
+        );
+      }
     } catch (err) {
-      window.clearTimeout(extractTimer);
-      setProgress(null, []);
+      window.clearTimeout(transitionTimer);
       showBanner(`Spec extraction failed: ${err.message}`, true);
     } finally {
       state.busy = false;
@@ -349,6 +429,7 @@
   });
 
   document.addEventListener("DOMContentLoaded", () => {
+    window.PipelineDiagram.init();
     drawEmptyChart();
     checkHealth();
   });
