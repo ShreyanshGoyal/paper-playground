@@ -1,7 +1,9 @@
-/* Paper-to-Playground frontend controller (M2: /api/spec -> /api/code -> Sandboxed Iframe + Live Chart). */
+/* Paper-to-Playground frontend controller (M3: Claims Verification, /api/repair loop, Run Cache, Regenerate & My Papers). */
 
 (function () {
   "use strict";
+
+  const MY_PAPERS_KEY = "paper_playground_my_papers_v1";
 
   const healthBadge = document.getElementById("health-badge");
   const arxivInput = document.getElementById("arxiv-input");
@@ -9,14 +11,17 @@
   const pdfDropZone = document.getElementById("pdf-drop-zone");
   const pdfLabel = document.getElementById("pdf-label");
   const runBtn = document.getElementById("run-btn");
+  const regenerateBtn = document.getElementById("regenerate-btn");
   const statusBanner = document.getElementById("status-banner");
   const exampleButtons = document.querySelectorAll(".example-btn");
+  const myPapersRow = document.getElementById("my-papers-row");
 
   const paperTitleEl = document.getElementById("paper-title");
   const mechanismEl = document.getElementById("one-line-mechanism");
   const paramsListEl = document.getElementById("params-list");
   const rulesListEl = document.getElementById("rules-list");
   const claimsListEl = document.getElementById("claims-list");
+  const repairLogEl = document.getElementById("repair-log");
   const slidersListEl = document.getElementById("sliders-list");
   const canvasStageEl = document.getElementById("canvas-stage");
   const seedIndicatorEl = document.getElementById("seed-indicator");
@@ -30,12 +35,18 @@
   const state = {
     spec: null,
     code: null,
+    paperKey: null,
+    arxivUrl: "",
+    model: null,
     params: {},
     seed: 42,
     playing: false,
     droppedFile: null,
     busy: false,
     sliderRefs: {},
+    verification: [],
+    repairLog: [],
+    lastBudget: null,
   };
 
   function showBanner(message, isError = false) {
@@ -90,6 +101,58 @@
     seedIndicatorEl.textContent = `Seed: ${seed}`;
   }
 
+  // -------------------------------------------------------------------------
+  // localStorage "My papers" shelf (lists runs; server cache does reuse)
+  // -------------------------------------------------------------------------
+  function loadMyPapersList() {
+    try {
+      const raw = window.localStorage.getItem(MY_PAPERS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  function saveToMyPapers(entry) {
+    if (!entry || !entry.arxiv_url) return;
+    const list = loadMyPapersList().filter((x) => x.paper_key !== entry.paper_key);
+    list.unshift(entry);
+    try {
+      window.localStorage.setItem(MY_PAPERS_KEY, JSON.stringify(list.slice(0, 10)));
+    } catch (_err) {
+      // Ignore storage quota errors
+    }
+    renderMyPapersShelf();
+  }
+
+  function renderMyPapersShelf() {
+    if (!myPapersRow) return;
+    const list = loadMyPapersList();
+    clearEl(myPapersRow);
+    if (!list.length) {
+      myPapersRow.classList.add("hidden");
+      return;
+    }
+    myPapersRow.classList.remove("hidden");
+    myPapersRow.appendChild(elWithText("span", "examples-label", "My papers:"));
+    list.forEach((item) => {
+      const shortTitle = (item.title || item.paper_key).slice(0, 32);
+      const score = item.total ? ` (${item.passed}/${item.total} ✅)` : "";
+      const btn = elWithText("button", "btn btn-chip", `${shortTitle}${score}`);
+      btn.type = "button";
+      btn.title = `${item.title || item.paper_key} — ${item.arxiv_url}`;
+      btn.addEventListener("click", () => {
+        arxivInput.value = item.arxiv_url;
+        state.droppedFile = null;
+        pdfInput.value = "";
+        pdfLabel.textContent = "Drop or choose PDF";
+        runPipeline(item.arxiv_url, { force: false });
+      });
+      myPapersRow.appendChild(btn);
+    });
+  }
+
   function resetStagePlaceholder(titleText, bodyText) {
     clearEl(canvasStageEl);
     const wrap = elWithText("div", "stage-placeholder");
@@ -116,6 +179,108 @@
     slidersListEl.classList.add("empty-state");
     slidersListEl.textContent = "No interactive parameters.";
     state.sliderRefs = {};
+  }
+
+  function applyParamsToUI(newParams) {
+    if (!state.spec) return;
+    (state.spec.parameters || []).forEach((p) => {
+      const val = newParams[p.name] !== undefined ? Number(newParams[p.name]) : p.default;
+      state.params[p.name] = val;
+      const ref = state.sliderRefs[p.name];
+      if (ref) {
+        ref.input.value = String(val);
+        ref.valBadge.textContent = String(val);
+      }
+    });
+  }
+
+  function showClaimInSandbox(claim) {
+    if (!state.spec || !state.code) return;
+    const merged = {};
+    (state.spec.parameters || []).forEach((p) => {
+      merged[p.name] = p.default;
+    });
+    Object.entries(claim.test?.param_overrides || {}).forEach(([k, v]) => {
+      merged[k] = Number(v);
+    });
+    applyParamsToUI(merged);
+    updateSeedLabel(42);
+    window.MetricsChart.clear();
+    window.SandboxHost.reset(state.params, 42);
+    window.SandboxHost.play();
+    setPlayingUI(true);
+    showBanner(`Showing ${claim.id} (${claim.paper_ref}) with seed 42.`);
+  }
+
+  function renderClaims(claims, verificationResults = null) {
+    clearEl(claimsListEl);
+    claimsListEl.classList.remove("empty-state");
+
+    const byId = new Map();
+    (verificationResults || []).forEach((r) => byId.set(r.claim_id, r));
+
+    (claims || []).forEach((c) => {
+      const res = byId.get(c.id);
+      const cls = res ? (res.passed ? "claim-item claim-pass" : "claim-item claim-fail") : "claim-item";
+      const card = elWithText("div", cls);
+
+      const top = elWithText("div", "item-top");
+      const badgeIcon = res ? (res.passed ? "✅ " : "❌ ") : "";
+      top.appendChild(elWithText("span", "item-title", `${badgeIcon}${c.id}: ${c.statement}`));
+      top.appendChild(elWithText("span", "paper-ref", c.paper_ref || "p.1"));
+      card.appendChild(top);
+
+      const overridesStr = Object.entries(c.test?.param_overrides || {})
+        .map(([k, v]) => `${k}=${v}`)
+        .join(", ");
+      const checkLine = elWithText("div", "claim-check-line");
+      checkLine.appendChild(
+        elWithText(
+          "span",
+          "",
+          `${c.test?.metric} · ${formatCheck(c.test?.check)} · ${c.test?.steps} steps` +
+            (overridesStr ? ` (${overridesStr})` : "")
+        )
+      );
+      card.appendChild(checkLine);
+
+      const actions = elWithText("div", "claim-actions");
+      if (res) {
+        actions.appendChild(
+          elWithText("span", "claim-measured", `${res.summary} (${c.paper_ref})`)
+        );
+      } else {
+        actions.appendChild(elWithText("span", "badge-muted", "Pending verification"));
+      }
+
+      const showBtn = elWithText("button", "btn show-me-btn", "Show me");
+      showBtn.type = "button";
+      showBtn.disabled = !state.code;
+      showBtn.addEventListener("click", () => showClaimInSandbox(c));
+      actions.appendChild(showBtn);
+
+      card.appendChild(actions);
+      claimsListEl.appendChild(card);
+    });
+  }
+
+  function renderRepairLog(entries) {
+    clearEl(repairLogEl);
+    if (!entries || !entries.length) {
+      repairLogEl.classList.add("empty-state");
+      repairLogEl.textContent = "No repair rounds needed.";
+      return;
+    }
+    repairLogEl.classList.remove("empty-state");
+    entries.forEach((item) => {
+      const box = elWithText("div", item.resolved ? "repair-entry repair-ok" : "repair-entry");
+      const head = elWithText("div", "repair-entry-head");
+      head.appendChild(elWithText("span", "", item.title || `Round ${item.round}`));
+      head.appendChild(elWithText("span", "", item.meta || ""));
+      box.appendChild(head);
+      box.appendChild(elWithText("div", "", item.detail || ""));
+      repairLogEl.appendChild(box);
+    });
   }
 
   function renderSpec(spec) {
@@ -155,31 +320,7 @@
       rulesListEl.appendChild(card);
     });
 
-    clearEl(claimsListEl);
-    claimsListEl.classList.remove("empty-state");
-    (spec.claims || []).forEach((c) => {
-      const card = elWithText("div", "claim-item");
-      const top = elWithText("div", "item-top");
-      top.appendChild(elWithText("span", "item-title", `${c.id}: ${c.statement}`));
-      top.appendChild(elWithText("span", "paper-ref", c.paper_ref || "p.1"));
-      card.appendChild(top);
-
-      const overridesStr = Object.entries(c.test?.param_overrides || {})
-        .map(([k, v]) => `${k}=${v}`)
-        .join(", ");
-      const checkLine = elWithText("div", "claim-check-line");
-      checkLine.appendChild(
-        elWithText(
-          "span",
-          "",
-          `${c.test?.metric} · ${formatCheck(c.test?.check)} · ${c.test?.steps} steps` +
-            (overridesStr ? ` (${overridesStr})` : "")
-        )
-      );
-      checkLine.appendChild(elWithText("span", "badge-muted", "Pending M3 check"));
-      card.appendChild(checkLine);
-      claimsListEl.appendChild(card);
-    });
+    renderClaims(spec.claims || [], null);
 
     clearEl(slidersListEl);
     slidersListEl.classList.remove("empty-state");
@@ -224,12 +365,12 @@
     window.MetricsChart.setMetricsList(spec.metrics || []);
   }
 
-  function loadIntoSandbox(code, spec) {
+  function loadIntoSandbox(code, spec, autoPlay = true) {
     const pipe = window.PipelineDiagram;
     pipe.setNode("sandbox", {
       state: "running",
       caption: "loading & checking budget...",
-      input: { seed: state.seed, params: state.params, code_lines: code.split("\n").length },
+      input: { seed: 42, params: state.params, code_lines: code.split("\n").length },
       output: null,
     });
 
@@ -245,6 +386,7 @@
           onReady: (budget) => {
             if (settled) return;
             settled = true;
+            state.lastBudget = budget;
             if (budget && budget.ok) {
               pipe.setNode("sandbox", {
                 state: "done",
@@ -253,11 +395,10 @@
               });
               setControlsEnabled(true);
               window.SandboxHost.setSpeed(Number(speedSelect.value || 1));
-              window.SandboxHost.play();
-              setPlayingUI(true);
-              showBanner(
-                `Simulation live for "${spec.title}" (${budget.avgStepMs.toFixed(2)} ms/step, ${budget.stateNumbers} state nums).`
-              );
+              if (autoPlay) {
+                window.SandboxHost.play();
+                setPlayingUI(true);
+              }
               resolve({ ok: true, budget });
             } else {
               const reason = budget?.tooSlow
@@ -270,8 +411,11 @@
               });
               setControlsEnabled(false);
               setPlayingUI(false);
-              showBanner(`Compute budget exceeded: ${reason}. Repair loop arrives in M3.`, true);
-              resolve({ ok: false, budget });
+              resolve({
+                ok: false,
+                budget,
+                error: { code: budget?.tooSlow ? "too_slow" : "state_too_large", message: reason },
+              });
             }
           },
           onMetrics: (msg) => {
@@ -285,15 +429,272 @@
               output: err,
             });
             setPlayingUI(false);
-            showBanner(`Simulation sandbox error: ${msg}`, true);
             if (!settled) {
               settled = true;
               resolve({ ok: false, error: err });
+            } else {
+              showBanner(`Simulation error: ${msg}`, true);
             }
           },
         }
       );
     });
+  }
+
+  async function verifyAllClaimsHeadless(spec) {
+    const pipe = window.PipelineDiagram;
+    const claims = spec.claims || [];
+    pipe.setNode("verify", {
+      state: "running",
+      caption: `running ${claims.length} claims (seed 42)...`,
+      input: claims.map((c) => ({ id: c.id, metric: c.test.metric, check: c.test.check, steps: c.test.steps })),
+      output: null,
+    });
+
+    const results = [];
+    for (const claim of claims) {
+      const raw = await window.SandboxHost.runClaim(claim.id, claim.test, 42);
+      const evalRes = window.ClaimVerifier.evaluateClaim(claim, raw);
+      results.push(evalRes);
+    }
+
+    const passedCount = results.filter((r) => r.passed).length;
+    const anyTooSlow = results.some((r) => r.tooSlow);
+    const allPass = passedCount === results.length && !anyTooSlow;
+
+    const firstFail = results.find((r) => !r.passed || r.tooSlow);
+    const caption = allPass
+      ? `${passedCount}/${results.length} claims pass`
+      : firstFail
+      ? `${firstFail.claim_id} failed: ${firstFail.summary.slice(0, 34)}`
+      : `${passedCount}/${results.length} claims pass`;
+
+    pipe.setNode("verify", {
+      state: allPass ? "done" : "failed",
+      caption,
+      output: results,
+    });
+
+    state.verification = results;
+    renderClaims(claims, results);
+    return { allPass, passedCount, total: results.length, results, anyTooSlow };
+  }
+
+  async function runVerificationAndRepairLoop(spec, initialCode) {
+    const pipe = window.PipelineDiagram;
+    let currentCode = initialCode;
+    let round = 0;
+    let repairCostTotal = 0;
+    state.repairLog = [];
+    renderRepairLog([]);
+
+    while (true) {
+      state.code = currentCode;
+      const loadRes = await loadIntoSandbox(currentCode, spec, false);
+
+      let failures = [];
+      let verifySummary = null;
+
+      if (!loadRes.ok) {
+        failures.push({
+          error: loadRes.error?.message || "Simulation load/budget failure",
+          code: loadRes.error?.code || "runtime_error",
+          stack: loadRes.error?.stack || "",
+        });
+        pipe.setNode("verify", {
+          state: "failed",
+          caption: "blocked by sandbox error",
+          output: failures,
+        });
+      } else {
+        verifySummary = await verifyAllClaimsHeadless(spec);
+        if (!verifySummary.allPass) {
+          failures = verifySummary.results
+            .filter((r) => !r.passed || r.tooSlow)
+            .map((r) => ({
+              claim_id: r.claim_id,
+              statement: r.statement,
+              metric: r.metric,
+              measured: r.measured,
+              expected: r.expected,
+              tooSlow: r.tooSlow,
+            }));
+        }
+      }
+
+      if (!failures.length) {
+        // Everything passed!
+        if (round === 0) {
+          pipe.setNode("repair", { state: "skipped", caption: "repair 0/2 · not needed" });
+        } else {
+          state.repairLog.push({
+            round,
+            resolved: true,
+            title: `Round ${round} verified`,
+            meta: "all pass",
+            detail: `All ${verifySummary.total} claims passed after repair.`,
+          });
+          renderRepairLog(state.repairLog);
+        }
+        pipe.setNode("ready", {
+          state: "done",
+          caption: `${verifySummary.passedCount}/${verifySummary.total} claims pass`,
+          input: { rounds: round },
+          output: { status: "ready", verification: verifySummary.results },
+        });
+        window.SandboxHost.play();
+        setPlayingUI(true);
+        return { finalCode: currentCode, verifySummary, rounds: round };
+      }
+
+      if (round >= 2) {
+        // Hard cap: max 2 repair rounds — show honestly as failed
+        const passCnt = verifySummary ? verifySummary.passedCount : 0;
+        const totCnt = verifySummary ? verifySummary.total : (spec.claims || []).length;
+        pipe.setNode("ready", {
+          state: "failed",
+          caption: `${passCnt}/${totCnt} pass (2/2 repairs)`,
+          input: { rounds: round },
+          output: { status: "partial_or_failed", failures },
+        });
+        if (loadRes.ok) {
+          window.SandboxHost.play();
+          setPlayingUI(true);
+        }
+        return { finalCode: currentCode, verifySummary, rounds: round };
+      }
+
+      // Repair round (1 or 2)
+      round += 1;
+      pipe.setRepairRound(round, 2);
+      const failSummaryStr = failures
+        .map((f) => (f.claim_id ? `${f.claim_id} (${f.measured}, expected ${f.expected})` : f.error))
+        .join("; ");
+
+      pipe.setNode("repair", {
+        state: "running",
+        caption: `repair ${round}/2 · calling Gemini...`,
+        input: failures,
+        output: null,
+      });
+
+      const repResp = await fetch("/api/repair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ spec, code: currentCode, failures, round }),
+      });
+      const repPayload = await repResp.json().catch(() => ({}));
+      if (!repResp.ok) {
+        const detail = repPayload.detail || `HTTP ${repResp.status}`;
+        pipe.setNode("repair", {
+          state: "failed",
+          caption: `repair ${round}/2 failed`,
+          output: { error: detail },
+        });
+        throw new Error(`Repair round ${round} failed: ${detail}`);
+      }
+
+      currentCode = repPayload.code;
+      const repTrace = repPayload.trace || {
+        stage: "repair",
+        model: repPayload.model,
+        fell_back: false,
+        ms: repPayload.ms,
+        cost_usd: 0,
+      };
+      repairCostTotal += Number(repTrace.cost_usd || 0);
+
+      pipe.setNode("repair", {
+        state: "done",
+        caption: `repair ${round}/2 · ${pipe.formatDuration(repTrace.ms)} · ${pipe.formatCost(repTrace.cost_usd)}`,
+        input: failures,
+        output: { fix_summary: repPayload.fix_summary, code: currentCode },
+        meta: { ...repTrace, total_cost_usd: repairCostTotal },
+      });
+
+      state.repairLog.push({
+        round,
+        resolved: false,
+        title: `Round ${round}: ${failSummaryStr}`,
+        meta: `${pipe.shortModelName(repTrace.model)} · ${pipe.formatDuration(repTrace.ms)}`,
+        detail: `Fix: ${repPayload.fix_summary}`,
+      });
+      renderRepairLog(state.repairLog);
+    }
+  }
+
+  async function saveRunToServer(spec, finalCode, verifySummary) {
+    if (!state.paperKey) return;
+    try {
+      await fetch("/api/runs/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paper_key: state.paperKey,
+          arxiv_url: state.arxivUrl || null,
+          model: state.model,
+          spec,
+          code: finalCode,
+          verification: state.verification,
+          repair_log: state.repairLog,
+          trace: window.PipelineDiagram.getSnapshot(),
+          budget: state.lastBudget,
+          total_cost_usd: window.PipelineDiagram.getTotalCost(),
+        }),
+      });
+      if (state.arxivUrl) {
+        saveToMyPapers({
+          paper_key: state.paperKey,
+          arxiv_url: state.arxivUrl,
+          title: spec.title,
+          passed: verifySummary ? verifySummary.passedCount : 0,
+          total: verifySummary ? verifySummary.total : (spec.claims || []).length,
+          saved_at: new Date().toISOString(),
+        });
+      }
+    } catch (_err) {
+      // Non-fatal if cache write fails
+    }
+  }
+
+  async function hydrateCachedRun(savedRun, paperKey) {
+    const pipe = window.PipelineDiagram;
+    const spec = savedRun.spec;
+    const code = savedRun.code;
+    state.spec = spec;
+    state.code = code;
+    state.paperKey = paperKey;
+    state.model = savedRun.model;
+    state.verification = savedRun.verification || [];
+    state.repairLog = savedRun.repair_log || [];
+
+    renderSpec(spec);
+    renderClaims(spec.claims || [], state.verification);
+    renderRepairLog(state.repairLog);
+
+    if (Array.isArray(savedRun.trace) && savedRun.trace.length) {
+      await pipe.replayTrace(savedRun.trace, 140);
+    }
+    pipe.setCostOverrideLabel("loaded from cache · $0.00");
+
+    const loadRes = await loadIntoSandbox(code, spec, true);
+    if (loadRes.ok && regenerateBtn) {
+      regenerateBtn.disabled = !state.arxivUrl;
+    }
+
+    const passed = state.verification.filter((r) => r.passed).length;
+    const total = state.verification.length || (spec.claims || []).length;
+    if (state.arxivUrl) {
+      saveToMyPapers({
+        paper_key: paperKey,
+        arxiv_url: state.arxivUrl,
+        title: spec.title,
+        passed,
+        total,
+        saved_at: savedRun.saved_at || new Date().toISOString(),
+      });
+    }
+    showBanner(`Loaded "${spec.title}" from server cache ($0.00) — ${passed}/${total} claims pass.`);
   }
 
   async function checkHealth() {
@@ -313,8 +714,9 @@
     }
   }
 
-  async function runPipeline(overrideArxivUrl = null) {
+  async function runPipeline(overrideArxivUrl = null, options = {}) {
     if (state.busy) return;
+    const force = Boolean(options.force);
     const url = (overrideArxivUrl !== null ? overrideArxivUrl : arxivInput.value).trim();
     const file = overrideArxivUrl !== null ? null : (state.droppedFile || (pdfInput.files && pdfInput.files[0]));
 
@@ -328,7 +730,9 @@
 
     state.busy = true;
     state.code = null;
+    state.arxivUrl = file ? "" : url;
     runBtn.disabled = true;
+    if (regenerateBtn) regenerateBtn.disabled = true;
     setControlsEnabled(false);
     setPlayingUI(false);
     hideBanner();
@@ -336,7 +740,7 @@
     pipe.reset();
     pipe.setNode("paper_in", {
       state: "running",
-      caption: file ? `reading ${file.name}...` : "fetching arXiv PDF...",
+      caption: file ? `reading ${file.name}...` : "checking cache / fetching PDF...",
       input: inputSource,
       output: null,
     });
@@ -346,27 +750,28 @@
       pipe.setNode("paper_in", {
         state: "done",
         caption: file ? file.name : url.replace(/^https?:\/\/arxiv\.org\/(abs|pdf)\//i, "arXiv:"),
-        output: { source: file ? file.name : url, status: "sent to Gemini" },
+        output: { source: file ? file.name : url },
       });
       pipe.setNode("extract_spec", {
         state: "running",
         caption: "extracting spec & claims...",
         input: inputSource,
       });
-    }, 550);
+    }, 450);
 
     try {
-      // Step 1 & 2: /api/spec
+      const specUrl = force ? "/api/spec?force=1" : "/api/spec";
       let specResp;
       if (file) {
         const form = new FormData();
         form.append("file", file);
-        specResp = await fetch("/api/spec", { method: "POST", body: form });
+        if (force) form.append("force", "1");
+        specResp = await fetch(specUrl, { method: "POST", body: form });
       } else {
-        specResp = await fetch("/api/spec", {
+        specResp = await fetch(specUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ arxiv_url: url }),
+          body: JSON.stringify({ arxiv_url: url, force }),
         });
       }
 
@@ -388,12 +793,22 @@
         throw new Error(detail);
       }
 
+      state.paperKey = specPayload.paper_key;
+      state.model = specPayload.model;
+
+      // Full server-side RunCache hit!
+      if (specPayload.cached_run) {
+        await hydrateCachedRun(specPayload.cached_run, specPayload.paper_key);
+        return;
+      }
+
       const spec = specPayload.spec;
       const specTrace = specPayload.trace || {
         stage: "extract_spec",
         model: specPayload.model,
         fell_back: false,
         ms: specPayload.ms,
+        cost_usd: 0,
       };
       const specDur = specPayload.cached ? "cached" : pipe.formatDuration(specTrace.ms);
       const specCost = pipe.formatCost(specTrace.cost_usd || 0);
@@ -435,7 +850,10 @@
           spec.title || "Paper not simulatable at toy scale",
           `${gate.reason} Closest toy mechanism: ${gate.closest_toy_mechanism || "N/A"}`
         );
-        resetStagePlaceholder("Stopped at Toy-Scale Gate", gate.reason || "Paper requires large-scale compute or lacks a toy dynamical model.");
+        resetStagePlaceholder(
+          "Stopped at Toy-Scale Gate",
+          gate.reason || "Paper requires large-scale compute or lacks a toy dynamical model."
+        );
         showBanner(`Gate stopped: ${gate.reason} Closest toy mechanism: ${gate.closest_toy_mechanism}`, true);
         return;
       }
@@ -463,10 +881,11 @@
         output: null,
       });
 
-      const codeResp = await fetch("/api/code", {
+      const codeUrl = force ? "/api/code?force=1" : "/api/code";
+      const codeResp = await fetch(codeUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spec, paper_key: specPayload.paper_key }),
+        body: JSON.stringify({ spec, paper_key: specPayload.paper_key, force }),
       });
       const codePayload = await codeResp.json().catch(() => ({}));
 
@@ -481,31 +900,122 @@
         throw new Error(detail);
       }
 
-      const code = codePayload.code;
-      state.code = code;
+      const initialCode = codePayload.code;
       const codeTrace = codePayload.trace || {
         stage: "write_code",
         model: codePayload.model,
         fell_back: false,
         ms: codePayload.ms,
+        cost_usd: 0,
       };
       const codeDur = codePayload.cached ? "cached" : pipe.formatDuration(codeTrace.ms);
       const codeCost = pipe.formatCost(codeTrace.cost_usd || 0);
-      const lineCount = code.split("\n").length;
+      const lineCount = initialCode.split("\n").length;
 
       pipe.setNode("write_code", {
         state: "done",
         caption: `${pipe.shortModelName(codeTrace.model)}${codeTrace.fell_back ? " (fallback)" : ""} · ${codeDur} · ${codeCost} · ${lineCount} lines`,
         input: spec,
-        output: code,
+        output: initialCode,
         meta: codeTrace,
       });
 
-      // Step 5: Load into Sandboxed Iframe + Budget Check
-      await loadIntoSandbox(code, spec);
+      // Steps 5, 6, 7 (max 2 repair rounds), 8
+      const outcome = await runVerificationAndRepairLoop(spec, initialCode);
+      await saveRunToServer(spec, outcome.finalCode, outcome.verifySummary);
+      if (regenerateBtn && state.arxivUrl) regenerateBtn.disabled = false;
+
+      if (outcome.verifySummary) {
+        const { passedCount, total } = outcome.verifySummary;
+        const okAll = passedCount === total;
+        showBanner(
+          okAll
+            ? `Verified "${spec.title}": ${passedCount}/${total} claims pass (${outcome.rounds} repair round${outcome.rounds === 1 ? "" : "s"}).`
+            : `Completed with ${passedCount}/${total} claims passing after ${outcome.rounds} repair rounds.`,
+          !okAll
+        );
+      }
     } catch (err) {
       window.clearTimeout(transitionTimer);
       showBanner(`Pipeline failed: ${err.message}`, true);
+    } finally {
+      state.busy = false;
+      runBtn.disabled = false;
+      if (regenerateBtn && state.arxivUrl && state.code) regenerateBtn.disabled = false;
+    }
+  }
+
+  async function loadFixture(name) {
+    const pipe = window.PipelineDiagram;
+    state.busy = true;
+    runBtn.disabled = true;
+    if (regenerateBtn) regenerateBtn.disabled = true;
+    setControlsEnabled(false);
+    setPlayingUI(false);
+    hideBanner();
+    pipe.reset();
+
+    try {
+      const resp = await fetch(`/api/fixture/${encodeURIComponent(name)}`);
+      const payload = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(payload.detail || `HTTP ${resp.status}`);
+
+      const spec = payload.spec;
+      const code = payload.code;
+      state.code = code;
+      state.paperKey = payload.paper_key || name;
+      state.repairLog = [];
+      renderRepairLog([]);
+
+      pipe.setNode("paper_in", {
+        state: "done",
+        caption: `${state.paperKey} (fixture)`,
+        input: { fixture: name },
+        output: { paper_key: state.paperKey },
+      });
+      pipe.setNode("extract_spec", {
+        state: "done",
+        caption: `fixture · $0.00 · ${(spec.parameters || []).length}p, ${(spec.claims || []).length}c`,
+        input: { fixture: name },
+        output: spec,
+        meta: { stage: "extract_spec", model: "fixture", fell_back: false, ms: 0, cost_usd: 0 },
+      });
+      const gate = spec.gate || { simulatable: true, toy_plan: "toy simulation" };
+      pipe.setNode("gate", {
+        state: "done",
+        caption: `toy plan: ${gate.toy_plan || "toy simulation"}`,
+        input: { title: spec.title },
+        output: gate,
+      });
+      pipe.setNode("not_simulatable", { state: "skipped", caption: "skipped (simulatable)" });
+      renderSpec(spec);
+
+      pipe.setNode("write_code", {
+        state: "done",
+        caption: `fixture · $0.00 · ${code.split("\n").length} lines`,
+        input: spec,
+        output: code,
+        meta: { stage: "write_code", model: "fixture", fell_back: false, ms: 0, cost_usd: 0 },
+      });
+
+      const loadRes = await loadIntoSandbox(code, spec, false);
+      if (loadRes.ok) {
+        const summary = await verifyAllClaimsHeadless(spec);
+        pipe.setNode("repair", { state: "skipped", caption: "repair 0/2 · fixture" });
+        pipe.setNode("ready", {
+          state: summary.allPass ? "done" : "failed",
+          caption: `${summary.passedCount}/${summary.total} claims pass`,
+          output: summary.results,
+        });
+        window.SandboxHost.play();
+        setPlayingUI(true);
+        showBanner(
+          `Loaded fixture "${name}": ${summary.passedCount}/${summary.total} claims verified with seed 42 ($0.00).`,
+          !summary.allPass
+        );
+      }
+    } catch (err) {
+      showBanner(`Fixture load failed: ${err.message}`, true);
     } finally {
       state.busy = false;
       runBtn.disabled = false;
@@ -543,6 +1053,13 @@
     window.MetricsChart.clear();
     window.SandboxHost.reset(state.params, nextSeed);
   });
+
+  if (regenerateBtn) {
+    regenerateBtn.addEventListener("click", () => {
+      if (!state.arxivUrl) return;
+      runPipeline(state.arxivUrl, { force: true });
+    });
+  }
 
   // File & URL inputs
   pdfInput.addEventListener("change", () => {
@@ -589,75 +1106,14 @@
       state.droppedFile = null;
       pdfInput.value = "";
       pdfLabel.textContent = "Drop or choose PDF";
-      runPipeline(arxivUrl);
+      runPipeline(arxivUrl, { force: false });
     });
   });
-
-  async function loadFixture(name) {
-    const pipe = window.PipelineDiagram;
-    state.busy = true;
-    runBtn.disabled = true;
-    setControlsEnabled(false);
-    setPlayingUI(false);
-    hideBanner();
-    pipe.reset();
-
-    try {
-      const resp = await fetch(`/api/fixture/${encodeURIComponent(name)}`);
-      const payload = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(payload.detail || `HTTP ${resp.status}`);
-      }
-      const spec = payload.spec;
-      const code = payload.code;
-      state.code = code;
-
-      pipe.setNode("paper_in", {
-        state: "done",
-        caption: `${payload.paper_key || name} (fixture)`,
-        input: { fixture: name },
-        output: { paper_key: payload.paper_key || name },
-      });
-      pipe.setNode("extract_spec", {
-        state: "done",
-        caption: `fixture · $0.00 · ${(spec.parameters || []).length}p, ${(spec.claims || []).length}c`,
-        input: { fixture: name },
-        output: spec,
-        meta: { stage: "extract_spec", model: "fixture", fell_back: false, ms: 0, cost_usd: 0 },
-      });
-      const gate = spec.gate || { simulatable: true, toy_plan: "toy simulation" };
-      pipe.setNode("gate", {
-        state: "done",
-        caption: `toy plan: ${gate.toy_plan || "toy simulation"}`,
-        input: { title: spec.title },
-        output: gate,
-      });
-      pipe.setNode("not_simulatable", {
-        state: "skipped",
-        caption: "skipped (simulatable)",
-      });
-      renderSpec(spec);
-
-      pipe.setNode("write_code", {
-        state: "done",
-        caption: `fixture · $0.00 · ${code.split("\n").length} lines`,
-        input: spec,
-        output: code,
-        meta: { stage: "write_code", model: "fixture", fell_back: false, ms: 0, cost_usd: 0 },
-      });
-      await loadIntoSandbox(code, spec);
-      showBanner(`Loaded local fixture "${name}" (${spec.title}) with zero Gemini calls.`);
-    } catch (err) {
-      showBanner(`Fixture load failed: ${err.message}`, true);
-    } finally {
-      state.busy = false;
-      runBtn.disabled = false;
-    }
-  }
 
   document.addEventListener("DOMContentLoaded", () => {
     window.PipelineDiagram.init();
     window.MetricsChart.init();
+    renderMyPapersShelf();
     setControlsEnabled(false);
     checkHealth();
     const fixture = new URLSearchParams(window.location.search).get("fixture");

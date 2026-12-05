@@ -1,5 +1,7 @@
 """Prompt instructions for Gemini Interactions API calls."""
 
+PROMPT_VERSION = "v1"
+
 SPEC_SYSTEM_INSTRUCTION = """You are a research scientist and simulation designer.
 Given a research paper PDF, extract a faithful, self-contained TOY simulation specification that captures the paper's core mathematical mechanism so a student can play with it in a 2D HTML5 Canvas.
 
@@ -77,4 +79,39 @@ def build_code_user_prompt(spec: "PaperSpec") -> str:  # type: ignore[name-defin
         "Generate the self-contained JavaScript simulation (`createSim` and `render`) for this paper spec.\n"
         "Verify mentally that every claim in `claims` will pass when run with `mulberry32(42)` and the given `param_overrides`.\n\n"
         f"SPEC JSON:\n{spec.model_dump_json(indent=2)}"
+    )
+
+
+REPAIR_SYSTEM_INSTRUCTION = """You are debugging and repairing a deterministic Canvas 2D JavaScript simulation.
+You are given the paper specification, the current JavaScript code, and the exact runtime errors, compute-budget violations, or failing claim measurements.
+
+FIXED INTERFACE (must remain identical):
+  function createSim(params, rand)   // returns { step(), getMetrics(), getState() }
+  function render(ctx, width, height, state)
+
+REPAIR RULES:
+1. Return the FULL corrected JavaScript code in `code` (no markdown fences, no imports, under ~250 lines) and a crisp 1-sentence explanation in `fix_summary`.
+2. Preserve everything that already works and fix the root cause of every reported failure:
+   - Runtime/syntax errors: fix the bug cleanly.
+   - Too slow (>= 2 ms/step) or state too large (> 10,000 numbers): simplify inner loops, cap trajectory history arrays (<= 300 entries), avoid heavy allocations in `step()`.
+   - Failing claims: trace the math with `mulberry32(42)` and the claim's `param_overrides` & `steps`. Fix the update equations, initialization, scaling, or metric formula so all claims pass faithfully according to the paper's mechanism.
+3. Synthetic data only, no ML libraries, NO `Math.random()` — use ONLY the passed-in `rand()` function.
+4. `getMetrics()` MUST return every metric key listed in `spec.metrics` as a number."""
+
+
+def build_repair_user_prompt(
+    spec: "PaperSpec",  # type: ignore[name-defined]
+    code: str,
+    failures: list[dict],
+    round_num: int,
+) -> str:
+    """Format spec, current code, and failures for Gemini repair round 1 or 2."""
+    import json
+
+    return (
+        f"Repair Round {round_num}/2.\n"
+        "Fix all listed failures while keeping the exact createSim/render interface and compute budget.\n\n"
+        f"FAILURES:\n{json.dumps(failures, indent=2)}\n\n"
+        f"SPEC JSON:\n{spec.model_dump_json(indent=2)}\n\n"
+        f"CURRENT CODE:\n{code}"
     )

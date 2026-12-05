@@ -51,6 +51,7 @@
   let drawerOutputEl = null;
   let drawerCloseBtn = null;
   let costTotalEl = null;
+  let costOverrideLabel = null;
 
   function formatCost(usd) {
     const n = Number(usd || 0);
@@ -59,15 +60,28 @@
     return `$${n.toFixed(2)}`;
   }
 
-  function updateTotalCost() {
-    if (!costTotalEl) return;
+  function getTotalCost() {
     let total = 0;
     Object.values(nodeStore).forEach((info) => {
       if (!info || !info.meta) return;
       const c = info.meta.total_cost_usd !== undefined ? info.meta.total_cost_usd : info.meta.cost_usd;
       if (typeof c === "number" && Number.isFinite(c)) total += c;
     });
-    costTotalEl.textContent = `this run: ${formatCost(total)}`;
+    return total;
+  }
+
+  function updateTotalCost() {
+    if (!costTotalEl) return;
+    if (costOverrideLabel) {
+      costTotalEl.textContent = costOverrideLabel;
+      return;
+    }
+    costTotalEl.textContent = `this run: ${formatCost(getTotalCost())}`;
+  }
+
+  function setCostOverrideLabel(label) {
+    costOverrideLabel = label || null;
+    updateTotalCost();
   }
 
   function formatPayload(val) {
@@ -400,6 +414,7 @@
 
   function reset() {
     repairRound = 0;
+    costOverrideLabel = null;
     Object.keys(NODE_META).forEach((id) => {
       nodeStore[id] = {
         state: "idle",
@@ -428,7 +443,32 @@
     drawEdges();
   }
 
-  async function replayTrace(events, delayMs = 260) {
+  function getSnapshot() {
+    const order = [
+      "paper_in",
+      "extract_spec",
+      "gate",
+      "not_simulatable",
+      "write_code",
+      "sandbox",
+      "verify",
+      "repair",
+      "ready",
+    ];
+    return order.map((id) => ({
+      nodeId: id,
+      repairRound: id === "repair" ? repairRound : undefined,
+      updates: {
+        state: nodeStore[id]?.state || "idle",
+        caption: nodeStore[id]?.caption || "",
+        input: nodeStore[id]?.input ?? null,
+        output: nodeStore[id]?.output ?? null,
+        meta: nodeStore[id]?.meta ?? null,
+      },
+    }));
+  }
+
+  async function replayTrace(events, delayMs = 200) {
     reset();
     for (const ev of events || []) {
       if (ev.repairRound !== undefined) {
@@ -487,6 +527,9 @@
     setNode,
     setRepairRound,
     replayTrace,
+    getSnapshot,
+    getTotalCost,
+    setCostOverrideLabel,
     drawEdges,
     shortModelName,
     formatDuration,

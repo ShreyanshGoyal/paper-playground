@@ -11,7 +11,7 @@
     <div class="brand-block">
       <div class="brand-row">
         <h1>Paper-to-Playground</h1>
-        <span class="tag">M2 · Live Simulation</span>
+        <span class="tag">M3 · Verified &amp; Self-Repairing</span>
       </div>
       <p class="pitch">
         Don't read the paper. Play with it, and see the app prove the simulation matches the paper.
@@ -35,6 +35,7 @@
         <span id="pdf-label">Drop or choose PDF</span>
       </label>
       <button id="run-btn" class="btn btn-primary" type="button">Generate Playground</button>
+      <button id="regenerate-btn" class="btn btn-secondary" type="button" disabled title="Bypass server cache (force=1) and regenerate">Regenerate</button>
     </div>
     <div class="examples-row">
       <span class="examples-label">Examples:</span>
@@ -48,6 +49,7 @@
         Nucleus Sampling (1904.09751)
       </button>
     </div>
+    <div id="my-papers-row" class="my-papers-row hidden"></div>
     <div id="status-banner" class="status-banner hidden" role="status"></div>
   </section>
 
@@ -281,6 +283,7 @@
 
   <script src="/static/pipeline.js"></script>
   <script src="/static/sandbox.js"></script>
+  <script src="/static/verifier.js"></script>
   <script src="/static/chart.js"></script>
   <script src="/static/app.js"></script>
 </body>

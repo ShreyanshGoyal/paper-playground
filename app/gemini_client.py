@@ -12,11 +12,13 @@ from google import genai
 
 from app.prompts import (
     CODE_SYSTEM_INSTRUCTION,
+    REPAIR_SYSTEM_INSTRUCTION,
     SPEC_SYSTEM_INSTRUCTION,
     SPEC_USER_PROMPT,
     build_code_user_prompt,
+    build_repair_user_prompt,
 )
-from app.schemas import PaperSpec, RawCodeOutput, RawPaperSpec
+from app.schemas import PaperSpec, RawCodeOutput, RawPaperSpec, RawRepairOutput
 
 logger = logging.getLogger("paper_playground.gemini")
 
@@ -259,3 +261,31 @@ def generate_sim_code(spec: PaperSpec) -> tuple[str, dict]:
     if "Math.random" in code:
         logger.warning("Generated code contains Math.random(); sandbox/repair may need to enforce rand().")
     return code, meta
+
+
+def repair_sim_code(
+    spec: PaperSpec,
+    code: str,
+    failures: list[dict[str, Any]],
+    round_num: int,
+) -> tuple[str, str, dict]:
+    """Ask Gemini to repair simulation JS from exact runtime/budget/claim failures."""
+    primary = os.getenv("MODEL_CODE", "gemini-4-neon")
+    fallback = os.getenv("MODEL_FAST", "gemini-4-hydrogen")
+
+    raw_text, meta = create_interaction_text(
+        stage="repair",
+        primary_model=primary,
+        fallback_model=fallback,
+        purpose=f"Repair simulation (round {round_num}/2)",
+        system_instruction=REPAIR_SYSTEM_INSTRUCTION,
+        input_payload=build_repair_user_prompt(spec, code, failures, round_num),
+        json_schema=RawRepairOutput.model_json_schema(),
+        thinking_level="medium",
+    )
+
+    parsed = RawRepairOutput.model_validate_json(raw_text)
+    repaired_code = _strip_code_fences(parsed.code)
+    if "createSim" not in repaired_code or "render" not in repaired_code:
+        raise RuntimeError("Repaired code is missing required createSim() or render() function.")
+    return repaired_code, parsed.fix_summary.strip(), meta

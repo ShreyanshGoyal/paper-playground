@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -115,6 +115,7 @@ class SpecResponse(BaseModel):
     spec: PaperSpec
     paper_key: str
     cached: bool = False
+    cached_run: Optional[Dict[str, Any]] = None
     model: str
     purpose: str
     ms: int
@@ -146,6 +147,61 @@ class CodeResponse(BaseModel):
     ms: int
     gemini: GeminiCallMeta
     trace: TraceInfo
+
+
+class RepairRequest(BaseModel):
+    spec: PaperSpec
+    code: str
+    failures: List[Dict[str, Any]]
+    round: int = 1
+
+
+class RawRepairOutput(BaseModel):
+    code: str = Field(
+        description="Full repaired self-contained JavaScript defining createSim(params, rand) and render(ctx, width, height, state). No markdown fences."
+    )
+    fix_summary: str = Field(
+        description="Concise 1-sentence summary of what bug/mismatch was fixed."
+    )
+
+
+class RepairResponse(BaseModel):
+    code: str
+    fix_summary: str
+    round: int
+    model: str
+    purpose: str
+    ms: int
+    gemini: GeminiCallMeta
+    trace: TraceInfo
+
+
+class SaveRunRequest(BaseModel):
+    paper_key: str
+    arxiv_url: Optional[str] = None
+    model: Optional[str] = None
+    spec: PaperSpec
+    code: str
+    verification: List[Dict[str, Any]] = Field(default_factory=list)
+    repair_log: List[Dict[str, Any]] = Field(default_factory=list)
+    trace: List[Dict[str, Any]] = Field(default_factory=list)
+    budget: Optional[Dict[str, Any]] = None
+    total_cost_usd: float = 0.0
+
+
+class SavedRunPayload(BaseModel):
+    paper_key: str
+    arxiv_url: Optional[str] = None
+    model: str
+    prompt_version: str
+    spec: PaperSpec
+    code: str
+    verification: List[Dict[str, Any]] = Field(default_factory=list)
+    repair_log: List[Dict[str, Any]] = Field(default_factory=list)
+    trace: List[Dict[str, Any]] = Field(default_factory=list)
+    budget: Optional[Dict[str, Any]] = None
+    total_cost_usd: float = 0.0
+    saved_at: str
 
 
 # ---------------------------------------------------------------------------

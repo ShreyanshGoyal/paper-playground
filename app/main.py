@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -18,9 +19,22 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.gemini_client import extract_spec_from_pdf, generate_sim_code
-from app.paper import fetch_arxiv_pdf, validate_uploaded_pdf
-from app.schemas import CodeRequest, CodeResponse, GeminiCallMeta, PaperSpec, SpecResponse, TraceInfo
+from app.gemini_client import extract_spec_from_pdf, generate_sim_code, repair_sim_code
+from app.paper import extract_arxiv_id, fetch_arxiv_pdf, validate_uploaded_pdf
+from app.prompts import PROMPT_VERSION
+from app.run_cache import RunCache
+from app.schemas import (
+    CodeRequest,
+    CodeResponse,
+    GeminiCallMeta,
+    PaperSpec,
+    RepairRequest,
+    RepairResponse,
+    SaveRunRequest,
+    SavedRunPayload,
+    SpecResponse,
+    TraceInfo,
+)
 
 load_dotenv()
 logging.basicConfig(
@@ -40,6 +54,7 @@ DEV_CACHE_DIR = BASE_DIR / "dev_cache"
 FIXTURES_DIR = BASE_DIR / "tests" / "fixtures"
 
 SPEC_COOLDOWN_SECONDS = 60.0
+run_cache = RunCache(DEV_CACHE_DIR / "runs")
 
 # In-memory caches & rate-limit state (stateless-safe per Cloud Run instance)
 SPEC_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
@@ -116,7 +131,9 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "paper-to-playground",
-        "milestone": "M2",
+        "milestone": "M3",
+        "prompt_version": PROMPT_VERSION,
+        "cache_backend": run_cache.backend_name(),
         "gemini_key_configured": bool(os.getenv("GEMINI_API_KEY")),
         "models": {
             "spec": os.getenv("MODEL_SPEC", MODEL_SPEC),
@@ -162,6 +179,11 @@ async def create_spec(request: Request) -> SpecResponse:
             detail="Provide either 'arxiv_url' or an uploaded PDF 'file'.",
         )
 
+    active_model = os.getenv("MODEL_SPEC", MODEL_SPEC)
+    pdf_bytes: bytes | None = None
+    paper_key = ""
+    source_label = ""
+
     try:
         if uploaded_file is not None:
             pdf_bytes = await uploaded_file.read()
@@ -169,16 +191,44 @@ async def create_spec(request: Request) -> SpecResponse:
                 pdf_bytes, getattr(uploaded_file, "filename", None)
             )
         else:
-            pdf_bytes, paper_key, source_label = await fetch_arxiv_pdf(arxiv_url)
+            arxiv_id = extract_arxiv_id(arxiv_url)
+            if not arxiv_id:
+                raise ValueError(
+                    "Invalid arXiv link or ID. Expected e.g. 'https://arxiv.org/abs/1412.6980' or '1412.6980'."
+                )
+            paper_key = f"arxiv-{arxiv_id.replace('/', '_')}"
+            source_label = f"arXiv:{arxiv_id}"
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Failed to download PDF from arXiv: {exc}",
-        ) from exc
 
-    active_model = os.getenv("MODEL_SPEC", MODEL_SPEC)
+    # Server-side completed-run cache check BEFORE PDF download or Gemini calls
+    if not force and not bypass_cache:
+        saved_run = await run_in_threadpool(run_cache.get_run, paper_key, active_model, PROMPT_VERSION)
+        if saved_run is not None and "spec" in saved_run:
+            saved_spec = PaperSpec.model_validate(saved_run["spec"])
+            purpose = f"Loaded full run from cache ({run_cache.backend_name()})"
+            return SpecResponse(
+                spec=saved_spec,
+                paper_key=paper_key,
+                cached=True,
+                cached_run=saved_run,
+                model=saved_run.get("model", active_model),
+                purpose=purpose,
+                ms=0,
+                gemini=GeminiCallMeta(
+                    model=saved_run.get("model", active_model),
+                    purpose=purpose,
+                    ms=0,
+                ),
+                trace=TraceInfo(
+                    stage="extract_spec",
+                    model=saved_run.get("model", active_model),
+                    fell_back=False,
+                    ms=0,
+                    cost_usd=0.0,
+                ),
+            )
+
     cache_key = (paper_key, active_model)
     dev_path = _dev_cache_path("spec", paper_key, active_model)
 
@@ -211,6 +261,17 @@ async def create_spec(request: Request) -> SpecResponse:
                 ),
                 trace=_trace_from_meta(cached_entry, cached=True),
             )
+
+    if pdf_bytes is None:
+        try:
+            pdf_bytes, paper_key, source_label = await fetch_arxiv_pdf(arxiv_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Failed to download PDF from arXiv: {exc}",
+            ) from exc
 
     if not force:
         now = time.monotonic()
@@ -271,6 +332,82 @@ async def create_spec(request: Request) -> SpecResponse:
         ),
         trace=_trace_from_meta(meta, cached=False),
     )
+
+
+@app.post("/api/repair", response_model=RepairResponse)
+async def repair_code(req: RepairRequest) -> RepairResponse:
+    """Repair simulation JS based on runtime errors, budget issues, or failing claims (max 2 rounds)."""
+    if req.round < 1 or req.round > 2:
+        raise HTTPException(
+            status_code=400,
+            detail="Repair round must be 1 or 2 (hard cap: 2 rounds).",
+        )
+    if not req.failures:
+        raise HTTPException(status_code=400, detail="Provide at least one failure to repair.")
+
+    logger.info("Repairing simulation for %r (round %d/2, %d failure(s))", req.spec.title, req.round, len(req.failures))
+    try:
+        repaired_code, fix_summary, meta = await run_in_threadpool(
+            repair_sim_code, req.spec, req.code, req.failures, req.round
+        )
+    except Exception as exc:
+        logger.exception("Gemini repair failed on round %d", req.round)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Gemini repair failed: {exc}",
+        ) from exc
+
+    return RepairResponse(
+        code=repaired_code,
+        fix_summary=fix_summary,
+        round=req.round,
+        model=meta["model"],
+        purpose=meta["purpose"],
+        ms=meta["ms"],
+        gemini=GeminiCallMeta(
+            model=meta["model"],
+            purpose=meta["purpose"],
+            ms=meta["ms"],
+            fallback_from=meta.get("fallback_from"),
+        ),
+        trace=_trace_from_meta(meta, cached=False),
+    )
+
+
+@app.post("/api/runs/save")
+async def save_completed_run(req: SaveRunRequest) -> dict[str, Any]:
+    """Save a completed run (final spec, final code, verification, repair log, trace) to RunCache."""
+    active_model = req.model or os.getenv("MODEL_SPEC", MODEL_SPEC)
+    saved_at = datetime.now(timezone.utc).isoformat()
+    payload = SavedRunPayload(
+        paper_key=req.paper_key,
+        arxiv_url=req.arxiv_url,
+        model=active_model,
+        prompt_version=PROMPT_VERSION,
+        spec=req.spec,
+        code=req.code,
+        verification=req.verification,
+        repair_log=req.repair_log,
+        trace=req.trace,
+        budget=req.budget,
+        total_cost_usd=req.total_cost_usd,
+        saved_at=saved_at,
+    ).model_dump()
+
+    try:
+        key = await run_in_threadpool(
+            run_cache.save_run, req.paper_key, active_model, PROMPT_VERSION, payload
+        )
+    except Exception as exc:
+        logger.exception("Failed to save completed run for %s", req.paper_key)
+        raise HTTPException(status_code=500, detail=f"Failed to save run: {exc}") from exc
+
+    return {
+        "ok": True,
+        "key": key,
+        "backend": run_cache.backend_name(),
+        "saved_at": saved_at,
+    }
 
 
 @app.get("/api/fixture/{name}")
@@ -370,6 +507,82 @@ async def create_code(req: CodeRequest, request: Request) -> CodeResponse:
         ),
         trace=_trace_from_meta(meta, cached=False),
     )
+
+
+@app.post("/api/repair", response_model=RepairResponse)
+async def repair_code(req: RepairRequest) -> RepairResponse:
+    """Repair simulation JS based on runtime errors, budget issues, or failing claims (max 2 rounds)."""
+    if req.round < 1 or req.round > 2:
+        raise HTTPException(
+            status_code=400,
+            detail="Repair round must be 1 or 2 (hard cap: 2 rounds).",
+        )
+    if not req.failures:
+        raise HTTPException(status_code=400, detail="Provide at least one failure to repair.")
+
+    logger.info("Repairing simulation for %r (round %d/2, %d failure(s))", req.spec.title, req.round, len(req.failures))
+    try:
+        repaired_code, fix_summary, meta = await run_in_threadpool(
+            repair_sim_code, req.spec, req.code, req.failures, req.round
+        )
+    except Exception as exc:
+        logger.exception("Gemini repair failed on round %d", req.round)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Gemini repair failed: {exc}",
+        ) from exc
+
+    return RepairResponse(
+        code=repaired_code,
+        fix_summary=fix_summary,
+        round=req.round,
+        model=meta["model"],
+        purpose=meta["purpose"],
+        ms=meta["ms"],
+        gemini=GeminiCallMeta(
+            model=meta["model"],
+            purpose=meta["purpose"],
+            ms=meta["ms"],
+            fallback_from=meta.get("fallback_from"),
+        ),
+        trace=_trace_from_meta(meta, cached=False),
+    )
+
+
+@app.post("/api/runs/save")
+async def save_completed_run(req: SaveRunRequest) -> dict[str, Any]:
+    """Save a completed run (final spec, final code, verification, repair log, trace) to RunCache."""
+    active_model = req.model or os.getenv("MODEL_SPEC", MODEL_SPEC)
+    saved_at = datetime.now(timezone.utc).isoformat()
+    payload = SavedRunPayload(
+        paper_key=req.paper_key,
+        arxiv_url=req.arxiv_url,
+        model=active_model,
+        prompt_version=PROMPT_VERSION,
+        spec=req.spec,
+        code=req.code,
+        verification=req.verification,
+        repair_log=req.repair_log,
+        trace=req.trace,
+        budget=req.budget,
+        total_cost_usd=req.total_cost_usd,
+        saved_at=saved_at,
+    ).model_dump()
+
+    try:
+        key = await run_in_threadpool(
+            run_cache.save_run, req.paper_key, active_model, PROMPT_VERSION, payload
+        )
+    except Exception as exc:
+        logger.exception("Failed to save completed run for %s", req.paper_key)
+        raise HTTPException(status_code=500, detail=f"Failed to save run: {exc}") from exc
+
+    return {
+        "ok": True,
+        "key": key,
+        "backend": run_cache.backend_name(),
+        "saved_at": saved_at,
+    }
 
 
 @app.get("/api/fixture/{name}")
