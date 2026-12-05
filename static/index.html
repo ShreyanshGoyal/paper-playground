@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Paper-to-Playground</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand-block">
+      <div class="brand-row">
+        <h1>Paper-to-Playground</h1>
+        <span class="tag">M0 Scaffold</span>
+      </div>
+      <p class="pitch">
+        Don't read the paper. Play with it, and see the app prove the simulation matches the paper.
+      </p>
+    </div>
+    <div class="header-status">
+      <span id="health-badge" class="status-pill status-loading">Checking backend...</span>
+    </div>
+  </header>
+
+  <section class="input-bar card">
+    <div class="input-controls">
+      <input
+        id="arxiv-input"
+        type="text"
+        placeholder="Paste an arXiv link (e.g. https://arxiv.org/abs/1412.6980) or drop a PDF"
+        autocomplete="off"
+      />
+      <label class="file-drop" for="pdf-input" id="pdf-drop-zone">
+        <input id="pdf-input" type="file" accept="application/pdf" />
+        <span id="pdf-label">Drop or choose PDF</span>
+      </label>
+      <button id="run-btn" class="btn btn-primary" type="button">Generate Playground</button>
+    </div>
+    <div class="examples-row">
+      <span class="examples-label">Examples:</span>
+      <button class="btn btn-chip example-btn" type="button" data-key="adam" data-arxiv="https://arxiv.org/abs/1412.6980">
+        Adam Optimizer (1412.6980)
+      </button>
+      <button class="btn btn-chip example-btn" type="button" data-key="clr" data-arxiv="https://arxiv.org/abs/1506.01186">
+        Cyclical LR (1506.01186)
+      </button>
+      <button class="btn btn-chip example-btn" type="button" data-key="nucleus" data-arxiv="https://arxiv.org/abs/1904.09751">
+        Nucleus Sampling (1904.09751)
+      </button>
+    </div>
+    <div id="status-banner" class="status-banner hidden" role="status"></div>
+  </section>
+
+  <nav class="progress-bar card" id="progress-bar" aria-label="Pipeline progress">
+    <div class="step" data-step="reading">Reading paper</div>
+    <div class="step" data-step="extracting">Extracting mechanism</div>
+    <div class="step" data-step="writing">Writing simulation</div>
+    <div class="step" data-step="checking">Checking claims</div>
+    <div class="step" data-step="repairing">Repairing</div>
+    <div class="step" data-step="ready">Ready</div>
+  </nav>
+
+  <main class="workspace-grid">
+    <!-- Left Column: Paper Spec, Claims, Repair Log -->
+    <section class="col col-left">
+      <div class="card panel" id="spec-panel">
+        <div class="panel-header">
+          <h2>Paper Mechanism</h2>
+        </div>
+        <h3 id="paper-title" class="paper-title muted">No paper loaded yet</h3>
+        <p id="one-line-mechanism" class="mechanism-text muted">
+          Paste an arXiv link, drop a PDF, or pick an example above to extract its core mechanism and testable claims.
+        </p>
+        <div class="sub-section">
+          <h4>Parameters &amp; Paper Refs</h4>
+          <ul id="params-list" class="ref-list empty-state">
+            <li>Parameters will appear after spec extraction (M1).</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card panel" id="claims-panel">
+        <div class="panel-header">
+          <h2>Claim Verification</h2>
+          <span class="badge-muted">Seed 42</span>
+        </div>
+        <div id="claims-list" class="empty-state">
+          2–4 testable paper claims will be checked headlessly against the generated simulation (M3).
+        </div>
+      </div>
+
+      <div class="card panel" id="repair-panel">
+        <div class="panel-header">
+          <h2>Self-Repair Log</h2>
+          <span class="badge-muted">Max 2 rounds</span>
+        </div>
+        <div id="repair-log" class="empty-state">
+          No repair rounds run yet.
+        </div>
+      </div>
+    </section>
+
+    <!-- Centre Column: Sandboxed Simulation Canvas & Transport -->
+    <section class="col col-center">
+      <div class="card panel stage-card">
+        <div class="panel-header">
+          <h2>Interactive Simulation</h2>
+          <span id="seed-indicator" class="badge-muted">Seed: 42</span>
+        </div>
+
+        <div id="canvas-stage" class="canvas-stage">
+          <div class="stage-placeholder">
+            <div class="placeholder-title">Sandboxed Simulation Canvas</div>
+            <p>
+              Generated simulation code will execute inside a CSP-locked
+              <code>&lt;iframe sandbox="allow-scripts"&gt;</code> via <code>postMessage</code> (Milestone M2).
+            </p>
+          </div>
+        </div>
+
+        <div class="transport-bar">
+          <div class="transport-group">
+            <button id="play-btn" class="btn btn-secondary" type="button" disabled>Play</button>
+            <button id="pause-btn" class="btn btn-secondary" type="button" disabled>Pause</button>
+            <button id="reset-btn" class="btn btn-secondary" type="button" disabled>Reset</button>
+          </div>
+          <div class="transport-group">
+            <label class="inline-label" for="speed-select">Speed</label>
+            <select id="speed-select" disabled>
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1x</option>
+              <option value="2">2x</option>
+              <option value="4">4x</option>
+            </select>
+            <button id="new-seed-btn" class="btn btn-secondary" type="button" disabled>New Seed</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: Sliders, Live Chart, What Gemini Did -->
+    <section class="col col-right">
+      <div class="card panel" id="sliders-panel">
+        <div class="panel-header">
+          <h2>Parameter Controls</h2>
+        </div>
+        <div id="sliders-list" class="empty-state">
+          Interactive parameter sliders will render here from the extracted paper spec.
+        </div>
+      </div>
+
+      <div class="card panel" id="chart-panel">
+        <div class="panel-header">
+          <h2>Live Metrics</h2>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="metrics-chart" width="420" height="190"></canvas>
+        </div>
+        <div id="chart-legend" class="chart-legend muted">Waiting for simulation metrics...</div>
+      </div>
+
+      <div class="card panel" id="gemini-log-panel">
+        <div class="panel-header">
+          <h2>What Gemini did</h2>
+        </div>
+        <div id="gemini-log-list" class="empty-state">
+          Model calls, purpose, and latency will be logged here.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
