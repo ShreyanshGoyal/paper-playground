@@ -159,52 +159,7 @@
   </section>
 
   <main class="workspace-grid">
-    <!-- Left Column: Paper Spec, Claims, Repair Log -->
-    <section class="col col-left">
-      <div class="card panel" id="spec-panel">
-        <div class="panel-header">
-          <h2>Paper Mechanism</h2>
-        </div>
-        <h3 id="paper-title" class="paper-title muted">No paper loaded yet</h3>
-        <p id="one-line-mechanism" class="mechanism-text muted">
-          Paste an arXiv link, drop a PDF, or pick an example above to extract its core mechanism and testable claims.
-        </p>
-        <div class="sub-section">
-          <h4>Parameters &amp; Paper Refs</h4>
-          <div id="params-list" class="spec-items empty-state">
-            Parameters will appear after spec extraction.
-          </div>
-        </div>
-        <div class="sub-section">
-          <h4>Update Rules</h4>
-          <div id="rules-list" class="spec-items empty-state">
-            Core equations and update rules will appear here.
-          </div>
-        </div>
-      </div>
-
-      <div class="card panel" id="claims-panel">
-        <div class="panel-header">
-          <h2>Claim Verification</h2>
-          <span class="badge-muted">Seed 42</span>
-        </div>
-        <div id="claims-list" class="empty-state">
-          2–4 testable paper claims will be checked headlessly against the generated simulation.
-        </div>
-      </div>
-
-      <div class="card panel" id="repair-panel">
-        <div class="panel-header">
-          <h2>Self-Repair Log</h2>
-          <span class="badge-muted">Max 2 rounds</span>
-        </div>
-        <div id="repair-log" class="empty-state">
-          No repair rounds run yet.
-        </div>
-      </div>
-    </section>
-
-    <!-- Centre Column: Sandboxed Simulation Canvas & Transport -->
+    <!-- Row 1, Left: Sandboxed Simulation Canvas & Transport -->
     <section class="col col-center">
       <div class="card panel stage-card">
         <div class="panel-header">
@@ -242,7 +197,7 @@
       </div>
     </section>
 
-    <!-- Right Column: Sliders, Live Chart, What Gemini Did -->
+    <!-- Row 1, Right: Parameter Controls + Live Metrics -->
     <section class="col col-right">
       <div class="card panel" id="sliders-panel">
         <div class="panel-header">
@@ -261,6 +216,56 @@
           <canvas id="metrics-chart" width="420" height="190"></canvas>
         </div>
         <div id="chart-legend" class="chart-legend muted">Waiting for simulation metrics...</div>
+      </div>
+    </section>
+
+    <!-- Row 2: Claim Verification & Self-Repair Log side by side -->
+    <section class="details-row details-row-claims">
+      <div class="card panel" id="claims-panel">
+        <div class="panel-header">
+          <h2>Claim Verification</h2>
+          <span class="badge-muted">Seed 42</span>
+        </div>
+        <div id="claims-list" class="empty-state">
+          2–4 testable paper claims will be checked headlessly against the generated simulation.
+        </div>
+      </div>
+
+      <div class="card panel" id="repair-panel">
+        <div class="panel-header">
+          <h2>Self-Repair Log</h2>
+          <span class="badge-muted">Max 2 rounds</span>
+        </div>
+        <div id="repair-log" class="empty-state">
+          No repair rounds run yet.
+        </div>
+      </div>
+    </section>
+
+    <!-- Row 3: Paper Mechanism with Parameters & Update Rules side by side -->
+    <section class="details-row details-row-spec">
+      <div class="card panel" id="spec-panel">
+        <div class="panel-header">
+          <h2>Paper Mechanism</h2>
+        </div>
+        <h3 id="paper-title" class="paper-title muted">No paper loaded yet</h3>
+        <p id="one-line-mechanism" class="mechanism-text muted">
+          Paste an arXiv link, drop a PDF, or pick an example above to extract its core mechanism and testable claims.
+        </p>
+        <div class="spec-columns">
+          <div class="sub-section">
+            <h4>Parameters &amp; Paper Refs</h4>
+            <div id="params-list" class="spec-items empty-state">
+              Parameters will appear after spec extraction.
+            </div>
+          </div>
+          <div class="sub-section">
+            <h4>Update Rules</h4>
+            <div id="rules-list" class="spec-items empty-state">
+              Core equations and update rules will appear here.
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   </main>
